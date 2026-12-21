@@ -7,6 +7,9 @@ import {
   AlertTriangle, Calendar, ArrowLeftRight, BarChart3, Loader2,
   TrendingUp, Info, AlertCircle,
 } from "lucide-react";
+import { useCommand } from "@/app/components/command/CommandProvider";
+import { GAME_ROW_DELETION_CODE, type UploadPreview } from "@/lib/upload/ledger";
+import UploadPreviewPanel from "./UploadPreviewPanel";
 
 type ConflictPlayer = {
   existingId: string; existingName: string; existingNumber: number;
@@ -24,6 +27,10 @@ type UploadResult = {
   needsConfirm?: boolean; conflicts?: ConflictPlayer[]; total?: number;
   details?: { games?: number; batting?: number; pitching?: number; players?: number; updated?: number; seasons?: string[]; warnings?: string[] };
   validation?: ValidationResult;
+  /** mode=preview 응답 */
+  mode?: "preview"; preview?: UploadPreview; warnings?: string[];
+  /** 저장 응답: 변경 기록을 남기지 못했을 때의 경고, 삭제 확인이 필요할 때의 코드 */
+  auditWarning?: string; code?: string;
 };
 
 type FileEntry = {
@@ -68,7 +75,7 @@ const FORMATS = [
 const TIPS = [
   "1행은 반드시 헤더(컬럼명)여야 합니다. 제목 행이 있으면 인식하지 못합니다.",
   "경기 기록: '경기' 시트에 날짜·상대팀·시즌이 있어야 타자/투수 기록이 해당 경기에 연결됩니다.",
-  "시즌 누적 파일을 다시 올리면 해당 시즌 데이터는 새 파일 내용으로 교체됩니다.",
+  "시즌 누적 파일을 다시 올리면 해당 시즌 합계는 새 파일 내용으로 교체됩니다. 저장 전에 무엇이 바뀌는지 먼저 보여 줍니다.",
   "현장 경기 Excel/Word 파일은 같은 날짜·상대 경기만 교체되고 시즌 누적은 유지됩니다.",
   "파일명에 연도가 없으면 현재 보고 있는 시즌(예: 2025, 2026)으로 업로드됩니다.",
 ];
@@ -99,6 +106,12 @@ export default function UploadPage() {
   const [conflicts, setConflicts] = useState<ConflictPlayer[]>([]);
   const [recentFiles, setRecentFiles] = useState<FileEntry[]>([]);
   const [term, setTerm] = useState<string>("auto");
+  const [preview, setPreview] = useState<UploadPreview | null>(null);
+  const [previewWarnings, setPreviewWarnings] = useState<string[]>([]);
+  const [deletionConfirmed, setDeletionConfirmed] = useState(false);
+  // 선수 충돌 화면에서 고른 처리 방식 (미리보기와 저장에 똑같이 보낸다)
+  const [flags, setFlags] = useState<Record<string, string>>({});
+  const { lang } = useCommand();
   const fileRef = useRef<HTMLInputElement>(null);
   const currentSeason = searchParams.get("season");
 
@@ -120,49 +133,55 @@ export default function UploadPage() {
 
   const handleFile = useCallback((f: File) => {
     setFile(f); setResult(null); setConflicts([]);
+    setPreview(null); setPreviewWarnings([]); setDeletionConfirmed(false); setFlags({});
   }, []);
 
-  const doUpload = async (extra: Record<string, string> = {}) => {
-    if (!file) return;
-    setLoading(true); setResult(null);
+  const buildForm = (extra: Record<string, string>) => {
     const fd = new FormData();
-    fd.append("file", file);
+    fd.append("file", file as File);
     fd.append("season", currentSeason || "2025");
     if (term !== "auto") fd.append("term", term);
     Object.entries(extra).forEach(([k, v]) => fd.append(k, v));
+    return fd;
+  };
+
+  // 1단계: 저장하지 않고 무엇이 바뀌는지 받아 온다
+  const doPreview = async (nextFlags: Record<string, string> = flags) => {
+    if (!file) return;
+    setLoading(true); setResult(null); setPreview(null); setDeletionConfirmed(false);
     try {
-      const res = await fetch("/api/upload", { method: "POST", body: fd });
+      const res = await fetch("/api/upload", { method: "POST", body: buildForm({ ...nextFlags, mode: "preview" }) });
       const data: UploadResult = await res.json();
       if (data.needsConfirm && data.conflicts) { setConflicts(data.conflicts); }
-      else {
-        setResult(data);
+      else if (data.preview) {
         setConflicts([]);
-        if (data.success) {
-          const nextSeason = getPrimarySeason(data);
-          const params = new URLSearchParams(searchParams.toString());
-          params.set("season", nextSeason);
-          router.replace(`/upload?${params.toString()}`);
-          router.refresh();
-          fetchRecentFiles();
-        }
-      }
-    } catch { setResult({ error: "업로드 실패. 네트워크를 확인해주세요." }); }
+        setPreview(data.preview);
+        setPreviewWarnings(data.warnings || []);
+      } else { setConflicts([]); setResult(data); }
+    } catch { setResult({ error: "미리보기 실패. 네트워크를 확인해주세요." }); }
     finally { setLoading(false); }
   };
 
-  const resolveConflict = async (mode: "overwrite" | "skip") => {
-    if (!file) return;
-    setLoading(true);
-    const fd = new FormData();
-    fd.append("file", file);
-    fd.append("season", currentSeason || "2025");
-    if (term !== "auto") fd.append("term", term);
-    fd.append(mode === "overwrite" ? "overwrite" : "skipConflicts", "true");
+  // 2단계: 미리보기를 확인한 뒤에만 저장한다
+  const doSave = async () => {
+    if (!file || !preview) return;
+    const deletedRows = preview.gameRowsDeleted.rows;
+    if (deletedRows > 0 && !deletionConfirmed) return;
+    setLoading(true); setResult(null);
     try {
-      const res = await fetch("/api/upload", { method: "POST", body: fd });
+      const res = await fetch("/api/upload", {
+        method: "POST",
+        body: buildForm({ ...flags, ...(deletedRows > 0 ? { confirmGameRowDeletion: String(deletedRows) } : {}) }),
+      });
       const data: UploadResult = await res.json();
+      if (data.code === GAME_ROW_DELETION_CODE && data.preview) {
+        // 미리보기 뒤에 데이터가 바뀌었다: 새 수치로 다시 확인받는다
+        setPreview(data.preview); setDeletionConfirmed(false);
+        setResult({ error: data.error });
+        return;
+      }
       setResult(data);
-      setConflicts([]);
+      setPreview(null);
       if (data.success) {
         const nextSeason = getPrimarySeason(data);
         const params = new URLSearchParams(searchParams.toString());
@@ -171,15 +190,21 @@ export default function UploadPage() {
         router.refresh();
         fetchRecentFiles();
       }
-    } catch { setResult({ error: "업로드 실패." }); }
+    } catch { setResult({ error: "업로드 실패. 네트워크를 확인해주세요." }); }
     finally { setLoading(false); }
+  };
+
+  const resolveConflict = async (mode: "overwrite" | "skip") => {
+    const nextFlags = { [mode === "overwrite" ? "overwrite" : "skipConflicts"]: "true" };
+    setFlags(nextFlags);
+    await doPreview(nextFlags);
   };
 
   const primarySeason = getPrimarySeason(result);
 
   return (
     <div style={{ minHeight: "100vh", color: "var(--text)", fontFamily: "var(--font-body)" }}>
-      <div style={{ padding: "32px 32px 60px" }}>
+      <div className="upload-page">
 
         {/* Header */}
         <div style={{ marginBottom: 32 }}>
@@ -198,10 +223,10 @@ export default function UploadPage() {
         </div>
 
         {/* 2-col grid */}
-        <div style={{ display: "grid", gridTemplateColumns: "3fr 2fr", gap: 24, marginBottom: 32, alignItems: "start" }}>
+        <div className="upload-grid">
 
           {/* Left: upload area */}
-          <div style={{ display: "flex", flexDirection: "column" as const, gap: 16 }}>
+          <div style={{ display: "flex", flexDirection: "column" as const, gap: 16, minWidth: 0 }}>
 
             {/* Drop zone */}
             <div
@@ -269,22 +294,37 @@ export default function UploadPage() {
 
             {/* Upload button */}
             <button
-              onClick={() => doUpload()}
-              disabled={!file || loading}
+              onClick={() => doPreview()}
+              disabled={!file || loading || Boolean(preview)}
+              data-testid="upload-preview-button"
               style={{
                 width: "100%", padding: "15px", borderRadius: "var(--radius-sm)", border: "none",
-                background: file && !loading ? "linear-gradient(135deg, var(--coral), #e0453a)" : "rgba(255,255,255,0.06)",
-                color: file && !loading ? "#fff" : "rgba(255,255,255,0.2)",
-                fontSize: 15, fontWeight: 700, cursor: file && !loading ? "pointer" : "not-allowed", transition: "all 0.2s",
+                background: file && !loading && !preview ? "linear-gradient(135deg, var(--coral), #e0453a)" : "rgba(255,255,255,0.06)",
+                color: file && !loading && !preview ? "#fff" : "rgba(255,255,255,0.2)",
+                fontSize: 15, fontWeight: 700, cursor: file && !loading && !preview ? "pointer" : "not-allowed", transition: "all 0.2s",
                 display: "flex", alignItems: "center", justifyContent: "center", gap: 8,
-                boxShadow: file && !loading ? "0 10px 28px rgba(242,161,150,0.22)" : "none",
+                boxShadow: file && !loading && !preview ? "0 10px 28px rgba(242,161,150,0.22)" : "none",
               }}
             >
               {loading
-                ? <><Loader2 size={18} style={{ animation: "spin 0.8s linear infinite" }} />업로드 중...</>
-                : <><UploadCloud size={18} strokeWidth={1.8} />업로드 시작</>
+                ? <><Loader2 size={18} style={{ animation: "spin 0.8s linear infinite" }} />{lang === "ko" ? "확인 중..." : "Checking..."}</>
+                : <><UploadCloud size={18} strokeWidth={1.8} />{lang === "ko" ? "미리보기 (아직 저장하지 않음)" : "Preview (nothing is saved yet)"}</>
               }
             </button>
+
+            {/* 저장 전 확인: 무엇이 추가·교체·삭제되는지 보여 주고, 확인해야 저장한다 */}
+            {preview && (
+              <UploadPreviewPanel
+                preview={preview}
+                warnings={previewWarnings}
+                lang={lang}
+                confirmed={deletionConfirmed}
+                onConfirmChange={setDeletionConfirmed}
+                saving={loading}
+                onSave={doSave}
+                onCancel={() => { setPreview(null); setDeletionConfirmed(false); }}
+              />
+            )}
 
             {/* Conflicts */}
             {conflicts.length > 0 && (
@@ -338,6 +378,9 @@ export default function UploadPage() {
                     {result.message || result.error}
                   </span>
                 </div>
+                {result.success && result.auditWarning && (
+                  <div role="alert" className="upload-audit-warning" data-testid="audit-warning">{result.auditWarning}</div>
+                )}
                 {result.success && (result.details?.warnings?.length ?? 0) > 0 && (
                   <div
                     role="status"
@@ -399,7 +442,7 @@ export default function UploadPage() {
           </div>
 
           {/* Right: recent uploads + validation */}
-          <div style={{ display: "flex", flexDirection: "column" as const, gap: 16 }}>
+          <div style={{ display: "flex", flexDirection: "column" as const, gap: 16, minWidth: 0 }}>
 
             {/* Recent uploads */}
             <div style={{ background: "var(--surface-raised)", borderRadius: "var(--radius)", padding: "var(--pad-card)" }}>

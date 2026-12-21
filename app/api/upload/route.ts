@@ -1,5 +1,6 @@
 export const runtime = "nodejs";
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@supabase/supabase-js";
 import { NextRequest, NextResponse } from "next/server";
@@ -27,6 +28,19 @@ import {
   parseTermSheetName,
 } from "@/lib/seasonTerms";
 import { parseTermSummaryRows } from "@/lib/termSummarySheet";
+import { ADMIN_COOKIE, verifySessionToken } from "@/lib/adminSession";
+import {
+  type LedgerPlayer,
+  type StatRowRef,
+  type StatTable,
+  type UploadLedger,
+  type UploadPreview,
+  GAME_ROW_DELETION_CODE,
+  createLedger,
+  ledgerHasChanges,
+  ledgerToAuditEntries,
+  summarizeLedger,
+} from "@/lib/upload/ledger";
 import {
   COLUMN_ALIASES,
   type SpreadsheetRow,
@@ -42,10 +56,59 @@ import {
   SHEET_ALIASES,
 } from "@/lib/spreadsheetImport";
 
-const supabase = createClient(
+const client = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
   process.env.SUPABASE_SERVICE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
 );
+
+/**
+ * 한 번의 업로드 실행 상태. 미리보기(dryRun)와 저장이 같은 코드를 지나가고,
+ * 지우거나 넣는 행은 모두 ledger에 적힌다. 미리보기에서는 DB에 쓰지 않는다.
+ */
+type UploadRun = {
+  dryRun: boolean;
+  ledger: UploadLedger;
+  /** 변경 기록의 action (콘솔과 같은 이름): replace_season | replace_game | insert */
+  action: string;
+  /** 미리보기에서 "만들었다고 친" 선수·경기에 붙이는 임시 id (음수) */
+  nextTempId: number;
+  tempPlayers: PlayerCandidate[];
+  /** 미리보기에서 "바꿨다고 친" 선수 정보 (같은 선수를 두 번 세지 않게) */
+  playerOverrides: Map<number, Partial<PlayerCandidate>>;
+  syntheticNumberCursor: number | null;
+};
+
+const uploadRun = new AsyncLocalStorage<UploadRun>();
+
+function run(): UploadRun {
+  const store = uploadRun.getStore();
+  if (!store) throw new Error("업로드 실행 상태가 없습니다.");
+  return store;
+}
+
+const WRITE_METHODS = new Set(["insert", "update", "delete", "upsert"]);
+
+/**
+ * 업로드 코드가 쓰는 DB 클라이언트. 미리보기 중에는 읽기만 통과시키고 쓰기는 예외로 막는다
+ * (아래 쓰기 함수들이 dryRun을 확인하지만, 빠뜨린 곳이 있어도 DB가 바뀌지 않게 하는 안전장치).
+ */
+const supabase = {
+  from(table: string) {
+    const builder = client.from(table);
+    if (!uploadRun.getStore()?.dryRun) return builder;
+    return new Proxy(builder, {
+      get(target, prop) {
+        if (typeof prop === "string" && WRITE_METHODS.has(prop)) {
+          return () => {
+            throw new Error(`미리보기 중에는 저장할 수 없습니다 (${table}.${prop})`);
+          };
+        }
+        const value = Reflect.get(target, prop, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+  },
+};
 
 const TARGET_SEASON = "2026";
 
@@ -103,7 +166,97 @@ function normalizeDateValue(value: unknown, fallbackSeason = TARGET_SEASON): str
   return normalizeSpreadsheetDateValue(value, fallbackSeason);
 }
 
-let syntheticNumberCursor: number | null = null;
+type StatFilter = { seasons?: string[]; seasonSummaryOnly?: boolean; gameId?: number };
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function applyStatFilter<T extends { in: any; is: any; eq: any }>(query: T, filter: StatFilter): T {
+  let q = query;
+  if (filter.seasons) q = q.in("season", filter.seasons);
+  if (filter.seasonSummaryOnly) q = q.is("game_id", null);
+  if (filter.gameId !== undefined) q = q.eq("game_id", filter.gameId);
+  return q;
+}
+
+/** 조건에 맞는 기록 행을 장부에 "삭제"로 적고, 저장 모드일 때만 실제로 지운다. */
+async function deleteStatRows(table: StatTable, filter: StatFilter) {
+  const state = run();
+  const rows: StatRowRef[] = [];
+  const pageSize = 1000;
+  for (let from = 0; ; from += pageSize) {
+    const { data, error } = await applyStatFilter(client.from(table).select("*"), filter)
+      .order("id", { ascending: true })
+      .range(from, from + pageSize - 1);
+    if (error) throw new Error(`${table} 조회 실패: ${error.message}`);
+    rows.push(...((data ?? []) as StatRowRef[]));
+    if (!data || data.length < pageSize) break;
+  }
+  const known = new Set(state.ledger.deleted[table].map((row) => row.id));
+  state.ledger.deleted[table].push(...rows.filter((row) => !known.has(row.id)));
+  if (state.dryRun || rows.length === 0) return;
+
+  const { error } = await applyStatFilter(client.from(table).delete(), filter);
+  if (error) throw new Error(`${table} 삭제 실패: ${error.message}`);
+}
+
+/** sql/005 적용 전에는 새 칸(sf·sh·ci·pitches)이 없으므로 빼고 다시 저장한다 */
+function isMissingColumnError(error: { code?: string; message?: string } | null) {
+  if (!error) return false;
+  return error.code === "42703" || error.code === "PGRST204" || /column .* does not exist|Could not find the '.*' column/i.test(error.message ?? "");
+}
+
+/** 기록 행을 장부에 "추가"로 적고, 저장 모드일 때만 실제로 넣는다. */
+async function insertStatRow(
+  table: StatTable,
+  row: Record<string, unknown>,
+  optional: string[] = [],
+  results?: UploadResults
+) {
+  const state = run();
+  const ref = { game_id: null, season: null, player_id: null, ...row } as StatRowRef;
+  if (state.dryRun) {
+    state.ledger.inserted[table].push(ref);
+    return;
+  }
+
+  const { error } = await client.from(table).insert(row);
+  if (error) {
+    if (optional.length === 0 || !isMissingColumnError(error)) throw new Error(`${table} 저장 실패: ${error.message}`);
+    const fallback = Object.fromEntries(Object.entries(row).filter(([k]) => !optional.includes(k)));
+    const retry = await client.from(table).insert(fallback);
+    if (retry.error) throw new Error(`${table} 저장 실패: ${retry.error.message}`);
+    if (results) {
+      const note = "DB에 희생플라이·희생번트·포수방해·투구수 칸이 아직 없어 이 값들은 저장하지 않았습니다 (sql/005 적용 필요).";
+      results.warnings = results.warnings ?? [];
+      if (!results.warnings.includes(note)) results.warnings.push(note);
+    }
+  }
+  state.ledger.inserted[table].push(ref);
+}
+
+/** 새 선수 등록. 미리보기에서는 임시 id(음수)의 선수를 돌려준다. */
+async function createPlayer(fields: { number: number; name: string; is_pitcher: boolean }): Promise<PlayerRecord | null> {
+  const state = run();
+  if (state.dryRun) {
+    const temp = { id: state.nextTempId--, ...fields };
+    state.tempPlayers.push(temp);
+    state.ledger.newPlayers.push(temp);
+    return temp;
+  }
+  const { data: created } = await client.from("players").insert(fields).select("id,name,number,is_pitcher").single();
+  if (created) state.ledger.newPlayers.push(created as LedgerPlayer);
+  return (created as PlayerRecord | null) || null;
+}
+
+/** 같은 배번의 다른 이름, 같은 이름의 다른 레코드를 장부에 적는다 (미리보기 안내용). */
+function noteIdentity(candidates: PlayerCandidate[], number: number | null, name: string, matchedId: number | null) {
+  const { ledger } = run();
+  const sameNumberOtherName = candidates.filter((c) => number !== null && (c.number ?? 0) === number && c.name !== name && c.id > 0);
+  if (matchedId === null && number !== null && sameNumberOtherName.length > 0) {
+    ledger.numberConflicts.push({ number, name, existing: sameNumberOtherName });
+  }
+  const sameNameOthers = candidates.filter((c) => c.name === name && c.id !== matchedId && c.id > 0);
+  if (sameNameOthers.length > 0) ledger.sameNames.push({ number, name, existing: sameNameOthers });
+}
 
 function isStatSheet(sheet: XLSX.WorkSheet): boolean {
   const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: "" }) as Row[];
@@ -296,11 +449,9 @@ async function clearSeasonSnapshot(seasons: string[], options: { includeGameRows
   // games는 지우지 않는다: situations/game_decisions가 games에 ON DELETE CASCADE로 묶여 있어
   // 경기를 지우면 상황 기록·판단 로그가 함께 사라진다. 경기 행은 이후 업로드에서 그대로 재사용된다.
   for (const table of ["batting_stats", "pitching_stats"] as const) {
-    let query = supabase.from(table).delete().in("season", seasons);
-    if (!options.includeGameRows) query = query.is("game_id", null);
-    const { error } = await query;
-    if (error) throw new Error(`${table} 시즌 데이터 삭제 실패: ${error.message}`);
+    await deleteStatRows(table, { seasons, seasonSummaryOnly: !options.includeGameRows });
   }
+  if (run().dryRun) return;
   for (const season of seasons) {
     await supabase.from("roster_uploads").delete().like("filename", `${TERM_STAT_PREFIX} ${season} %`);
   }
@@ -319,6 +470,11 @@ async function saveTermSnapshots(workbook: XLSX.WorkBook, fileName: string, fall
     const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: "" }) as Row[];
     const parsed = parseTermSummaryRows(rows);
     if (parsed.players.length === 0) continue;
+
+    if (run().dryRun) {
+      saved.push(`${target.season} ${target.term}`);
+      continue;
+    }
 
     const filename = buildTermStatFilename(target.season, target.term, fileName);
     await supabase
@@ -348,6 +504,7 @@ async function saveTermSnapshots(workbook: XLSX.WorkBook, fileName: string, fall
 }
 
 function revalidateConnectedViews() {
+  if (run().dryRun) return;
   ["/", "/lineup", "/schedule", "/compare", "/team-analysis", "/game-review", "/upload"].forEach((path) =>
     revalidatePath(path)
   );
@@ -365,6 +522,7 @@ function withActiveSeasonCookie(response: NextResponse, season: string) {
 
 async function activateEligibleSeasons(seasons: string[], fileName: string, results: UploadResults) {
   if (results.games === 0 && results.batting === 0 && results.pitching === 0) return [];
+  if (run().dryRun) return [];
 
   const activated: string[] = [];
   for (const season of seasons) {
@@ -376,6 +534,7 @@ async function activateEligibleSeasons(seasons: string[], fileName: string, resu
 }
 
 async function activateUploadedSeasons(seasons: string[], fileName: string) {
+  if (run().dryRun) return [];
   const activated: string[] = [];
   for (const season of seasons) {
     if (await ensureSeasonActivated(supabase, season, fileName)) {
@@ -394,6 +553,7 @@ async function saveUploadRecord(
   seasons: string[] = [TARGET_SEASON],
   term: SeasonTerm | null = null
 ) {
+  if (run().dryRun) return;
   try {
     const snapshotSeasons = uniqueSeasons(seasons);
     await supabase.from("roster_uploads").insert({
@@ -440,9 +600,11 @@ async function detectConflicts(rosterPlayers: RosterPlayer[]): Promise<ConflictP
 }
 
 async function getNextSyntheticPlayerNumber() {
-  if (syntheticNumberCursor !== null) {
-    syntheticNumberCursor += 1;
-    return syntheticNumberCursor;
+  const state = run();
+  if (state.syntheticNumberCursor !== null) {
+    const next = state.syntheticNumberCursor + 1;
+    state.syntheticNumberCursor = next;
+    return next;
   }
 
   const { data } = await supabase
@@ -452,8 +614,9 @@ async function getNextSyntheticPlayerNumber() {
     .order("number", { ascending: false })
     .limit(1);
 
-  syntheticNumberCursor = (data?.[0]?.number ?? 899) + 1;
-  return syntheticNumberCursor;
+  const next: number = (data?.[0]?.number ?? 899) + 1;
+  state.syntheticNumberCursor = next;
+  return next;
 }
 
 async function findPlayerCandidates(playerNumber: number | null, name: string): Promise<PlayerCandidate[]> {
@@ -465,8 +628,15 @@ async function findPlayerCandidates(playerNumber: number | null, name: string): 
   }
   const results = await Promise.all(queries);
   const byId = new Map<number, PlayerCandidate>();
+  const state = run();
   for (const { data } of results) {
-    for (const row of (data ?? []) as PlayerCandidate[]) byId.set(row.id, row);
+    for (const row of (data ?? []) as PlayerCandidate[]) {
+      byId.set(row.id, { ...row, ...(state.playerOverrides.get(row.id) ?? {}) });
+    }
+  }
+  // 미리보기에서 "만들었다고 친" 선수도 같은 파일의 뒤 행에서 찾을 수 있어야 한다
+  for (const temp of state.tempPlayers) {
+    if (temp.name === name || (playerNumber && playerNumber > 0 && temp.number === playerNumber)) byId.set(temp.id, temp);
   }
   return Array.from(byId.values());
 }
@@ -484,7 +654,9 @@ async function upsertPlayer(
   }
 
   const normalizedNumber = playerNumber && playerNumber > 0 ? playerNumber : null;
-  const match = resolvePlayerMatch(await findPlayerCandidates(normalizedNumber, name), normalizedNumber, name, isPitcher);
+  const candidates = await findPlayerCandidates(normalizedNumber, name);
+  const match = resolvePlayerMatch(candidates, normalizedNumber, name, isPitcher);
+  noteIdentity(candidates, normalizedNumber, name, match.action === "use" ? match.player.id : null);
 
   if (match.action === "ambiguous") {
     // 배번 없는 기록지에서 동명이인 → 어느 선수인지 정할 수 없으므로 저장하지 않는다
@@ -493,26 +665,27 @@ async function upsertPlayer(
 
   if (match.action === "create") {
     const insertNumber = normalizedNumber ?? await getNextSyntheticPlayerNumber();
-    const { data: created } = await supabase
-      .from("players")
-      .insert({
-        number: insertNumber,
-        name,
-        is_pitcher: isPitcher,
-      })
-      .select("id,name,number,is_pitcher")
-      .single();
-
+    const created = await createPlayer({ number: insertNumber, name, is_pitcher: isPitcher });
     if (created && results) results.players += 1;
-    return (created as PlayerRecord | null) || null;
+    return created;
   }
 
   // 기존 선수의 이름·배번은 바꾸지 않는다 (투수 여부만 보강)
   let player = match.player as PlayerRecord;
   if (Object.keys(match.updates).length > 0) {
-    await supabase.from("players").update(match.updates).eq("id", player.id);
+    const state = run();
+    const after = { ...player, ...match.updates } as PlayerRecord;
+    if (state.dryRun) {
+      // 임시 선수는 아직 없는 선수이므로 "변경"으로 세지 않는다
+      const temp = state.tempPlayers.find((p) => p.id === player.id);
+      if (temp) Object.assign(temp, match.updates);
+      else state.playerOverrides.set(player.id, match.updates);
+    } else {
+      await supabase.from("players").update(match.updates).eq("id", player.id);
+    }
+    if (player.id > 0) state.ledger.updatedPlayers.push({ before: { ...player }, after: { ...after } });
     if (results) results.updated += 1;
-    player = { ...player, ...match.updates } as PlayerRecord;
+    player = after;
   }
 
   return player;
@@ -548,18 +721,21 @@ async function initializeRosterSeasons(
       Boolean(rosterPlayer.is_pitcher)
     );
 
+    noteIdentity(
+      (existingPlayers || []) as PlayerCandidate[],
+      rosterPlayer.number,
+      rosterPlayer.name,
+      match.action === "use" ? match.player.id : null
+    );
+
     if (match.action === "use") {
       playerId = match.player.id;
     } else {
-      const { data: created } = await supabase
-        .from("players")
-        .insert({
-          number: rosterPlayer.number,
-          name: rosterPlayer.name,
-          is_pitcher: rosterPlayer.is_pitcher ?? false,
-        })
-        .select("id")
-        .single();
+      const created = await createPlayer({
+        number: rosterPlayer.number,
+        name: rosterPlayer.name,
+        is_pitcher: rosterPlayer.is_pitcher ?? false,
+      });
 
       if (created) {
         playerId = created.id;
@@ -578,7 +754,7 @@ async function initializeRosterSeasons(
         .limit(1);
 
       if (!existingBatting || existingBatting.length === 0) {
-        await supabase.from("batting_stats").insert({
+        await insertStatRow("batting_stats", {
           player_id: playerId,
           season,
           pa: 0,
@@ -607,7 +783,7 @@ async function initializeRosterSeasons(
         .limit(1);
 
       if (!existingPitching || existingPitching.length === 0) {
-        await supabase.from("pitching_stats").insert({
+        await insertStatRow("pitching_stats", {
           player_id: playerId,
           season,
           w: 0,
@@ -701,7 +877,7 @@ async function processSeasonTotalSheet(
       const player = await upsertPlayer(playerNumber, name, false, results);
       if (!player) continue;
 
-      await supabase.from("batting_stats").insert({
+      await insertStatRow("batting_stats", {
         player_id: player.id,
         season,
         pa: Number(row[cols.pa]) || 0,
@@ -734,7 +910,7 @@ async function processSeasonTotalSheet(
       const player = await upsertPlayer(playerNumber, name, true, results);
       if (!player) continue;
 
-      await supabase.from("pitching_stats").insert({
+      await insertStatRow("pitching_stats", {
         player_id: player.id,
         season,
         w: Number(row[cols.w]) || 0,
@@ -778,6 +954,15 @@ async function getOrCreateGameId(
     return existing.id;
   }
 
+  const state = run();
+  if (state.dryRun) {
+    const tempId = state.nextTempId--;
+    cache.set(key, tempId);
+    state.ledger.newGames.push({ id: tempId, season, date, opponent });
+    results.games += 1;
+    return tempId;
+  }
+
   const { data: created } = await supabase
     .from("games")
     .insert({ season, date, opponent })
@@ -786,6 +971,7 @@ async function getOrCreateGameId(
 
   if (created) {
     cache.set(key, created.id);
+    state.ledger.newGames.push({ id: created.id, season, date, opponent });
     results.games += 1;
     return created.id;
   }
@@ -794,9 +980,9 @@ async function getOrCreateGameId(
 }
 
 async function clearGameSnapshot(gameId: number | null) {
-  if (!gameId) return;
-  await supabase.from("batting_stats").delete().eq("game_id", gameId);
-  await supabase.from("pitching_stats").delete().eq("game_id", gameId);
+  if (!gameId || gameId < 0) return; // 음수 = 미리보기의 임시 경기 (지울 기존 행이 없다)
+  await deleteStatRows("batting_stats", { gameId });
+  await deleteStatRows("pitching_stats", { gameId });
 }
 
 async function upsertGameMetadata(
@@ -815,30 +1001,20 @@ async function upsertGameMetadata(
     Object.entries(patch).filter(([, value]) => value !== undefined)
   );
   if (Object.keys(updates).length === 0) return;
+  const state = run();
+  if (gameId < 0) return; // 미리보기의 임시 경기
+  const { data: before } = await client.from("games").select("*").eq("id", gameId).maybeSingle();
+  if (before) {
+    const changed = Object.entries(updates).filter(([key, value]) => (before as Record<string, unknown>)[key] !== value);
+    if (changed.length > 0) {
+      state.ledger.updatedGames.push({
+        before: { id: gameId, ...Object.fromEntries(changed.map(([key]) => [key, (before as Record<string, unknown>)[key]])) },
+        after: { id: gameId, ...Object.fromEntries(changed) },
+      });
+    }
+  }
+  if (state.dryRun) return;
   await supabase.from("games").update(updates).eq("id", gameId);
-}
-
-/** sql/005 적용 전에는 새 칸(sf·sh·ci·pitches)이 없으므로 빼고 다시 저장한다 */
-function isMissingColumnError(error: { code?: string; message?: string } | null) {
-  if (!error) return false;
-  return error.code === "42703" || error.code === "PGRST204" || /column .* does not exist|Could not find the '.*' column/i.test(error.message ?? "");
-}
-
-async function insertWithOptionalColumns(
-  table: "batting_stats" | "pitching_stats",
-  row: Record<string, unknown>,
-  optional: string[],
-  results: UploadResults
-) {
-  const { error } = await supabase.from(table).insert(row);
-  if (!error) return;
-  if (!isMissingColumnError(error)) throw new Error(`${table} 저장 실패: ${error.message}`);
-  const fallback = Object.fromEntries(Object.entries(row).filter(([k]) => !optional.includes(k)));
-  const retry = await supabase.from(table).insert(fallback);
-  if (retry.error) throw new Error(`${table} 저장 실패: ${retry.error.message}`);
-  const note = "DB에 희생플라이·희생번트·포수방해·투구수 칸이 아직 없어 이 값들은 저장하지 않았습니다 (sql/005 적용 필요).";
-  results.warnings = results.warnings ?? [];
-  if (!results.warnings.includes(note)) results.warnings.push(note);
 }
 
 /** 현장 경기 기록지 (v3.0 및 이전 형식). 저장한 시즌을 돌려준다. */
@@ -877,7 +1053,7 @@ async function processLiveGameWorkbook(
     const player = await upsertPlayer(row.number, row.name, row.position === "P", results);
     if (!player || !gameId) continue;
 
-    await insertWithOptionalColumns("batting_stats", {
+    await insertStatRow("batting_stats", {
       player_id: player.id,
       game_id: gameId,
       season: info.season,
@@ -904,7 +1080,7 @@ async function processLiveGameWorkbook(
     const player = await upsertPlayer(row.number, row.name, true, results);
     if (!player || !gameId) continue;
 
-    await insertWithOptionalColumns("pitching_stats", {
+    await insertStatRow("pitching_stats", {
       player_id: player.id,
       game_id: gameId,
       season: info.season,
@@ -971,7 +1147,7 @@ async function processLiveGameDocxFile(
     const bb = Number(row.walks) || 0;
     const hbp = Number(row.hbp) || 0;
 
-    await supabase.from("batting_stats").insert({
+    await insertStatRow("batting_stats", {
       player_id: player.id,
       game_id: gameId,
       season: meta.season,
@@ -995,7 +1171,7 @@ async function processLiveGameDocxFile(
     const player = await upsertPlayer(null, row.name, true, results);
     if (!player || !gameId) continue;
 
-    await supabase.from("pitching_stats").insert({
+    await insertStatRow("pitching_stats", {
       player_id: player.id,
       game_id: gameId,
       season: meta.season,
@@ -1102,7 +1278,7 @@ async function processStructuredWorkbook(
           : null;
 
       if (kind === "pitching") {
-        await supabase.from("pitching_stats").insert({
+        await insertStatRow("pitching_stats", {
           player_id: player.id,
           game_id: gameId,
           season,
@@ -1121,7 +1297,7 @@ async function processStructuredWorkbook(
         });
         results.pitching += 1;
       } else {
-        await supabase.from("batting_stats").insert({
+        await insertStatRow("batting_stats", {
           player_id: player.id,
           game_id: gameId,
           season,
@@ -1194,7 +1370,7 @@ async function processDetailedBlockSheet(
     const gameId = await getOrCreateGameId(date, opponent, season, gameCache, results);
 
     if (kind === "pitching") {
-      await supabase.from("pitching_stats").insert({
+      await insertStatRow("pitching_stats", {
         player_id: player.id,
         game_id: gameId,
         season,
@@ -1213,7 +1389,7 @@ async function processDetailedBlockSheet(
       });
       results.pitching += 1;
     } else {
-      await supabase.from("batting_stats").insert({
+      await insertStatRow("batting_stats", {
         player_id: player.id,
         game_id: gameId,
         season,
@@ -1235,9 +1411,17 @@ async function processDetailedBlockSheet(
   }
 }
 
-export async function POST(request: NextRequest) {
+type Reply = { body: Record<string, unknown>; status: number; activeSeason?: string };
+
+const reply = (body: Record<string, unknown>, status = 200, activeSeason?: string): Reply => ({ body, status, activeSeason });
+
+function toResponse(result: Reply) {
+  const response = NextResponse.json(result.body, { status: result.status });
+  return result.activeSeason ? withActiveSeasonCookie(response, result.activeSeason) : response;
+}
+
+async function handleUpload(formData: FormData): Promise<Reply> {
   try {
-    const formData = await request.formData();
     // 시즌은 연도만 허용 ("Spring" 같은 학기 이름이 시즌으로 들어오면 학기로 해석)
     const rawSeason = normalizeSeason(formData.get("season"));
     const hasExplicitSeason = isSeasonValue(rawSeason);
@@ -1246,6 +1430,7 @@ export async function POST(request: NextRequest) {
 
     const manualJson = formData.get("manual") as string | null;
     if (manualJson) {
+      run().action = "insert";
       const players: RosterPlayer[] = JSON.parse(manualJson);
       const overwrite = formData.get("overwrite") === "true";
       const checkOnly = formData.get("checkOnly") === "true";
@@ -1253,11 +1438,11 @@ export async function POST(request: NextRequest) {
       const conflicts = await detectConflicts(players);
 
       if (checkOnly) {
-        return NextResponse.json({ conflicts, total: players.length });
+        return reply({ conflicts, total: players.length });
       }
 
       if (conflicts.length > 0 && !overwrite) {
-        return NextResponse.json({ needsConfirm: true, conflicts, total: players.length });
+        return reply({ needsConfirm: true, conflicts, total: players.length });
       }
 
       const initialized = await initializeRosterSeasons(players, overwrite, rosterSeasons);
@@ -1269,17 +1454,17 @@ export async function POST(request: NextRequest) {
         initialized.skipped_batting > 0 ? ` (기존 기록 ${initialized.skipped_batting}건 유지)` : "";
       const activeSeason = getLatestSeason(rosterSeasons, requestedSeason);
 
-      return withActiveSeasonCookie(NextResponse.json({
+      return reply({
         success: true,
         message: `완료! 신규 ${initialized.players}명 추가${initialized.updated > 0 ? `, ${initialized.updated}명 정보 업데이트` : ""}${skipped}${activatedSeasons.length > 0 ? ` · ${activatedSeasons.join(", ")} 시즌 대시보드 활성화` : ""}`,
         details: { ...initialized, seasons: rosterSeasons },
         validation: { processedRows: initialized.batting + initialized.pitching, matchedPlayers: initialized.updated, unmatchedNames: initialized.players },
-      }), activeSeason);
+      }, 200, activeSeason);
     }
 
     const file = formData.get("file") as File | null;
     if (!file) {
-      return NextResponse.json({ error: "파일이 없습니다" }, { status: 400 });
+      return reply({ error: "파일이 없습니다" }, 400);
     }
 
     const overwrite = formData.get("overwrite") === "true";
@@ -1287,6 +1472,7 @@ export async function POST(request: NextRequest) {
     const skipConflicts = formData.get("skipConflicts") === "true";
 
     if (/\.docx$/i.test(file.name)) {
+      run().action = "replace_game";
       const statSeasons = [extractSeasonFromFilename(file.name, requestedSeason)];
       const results: UploadResults = {
         players: 0,
@@ -1304,12 +1490,12 @@ export async function POST(request: NextRequest) {
       revalidateConnectedViews();
       const activeSeason = getLatestSeason(statSeasons, requestedSeason);
 
-      return withActiveSeasonCookie(NextResponse.json({
+      return reply({
         success: true,
         message: `업로드 완료! 경기 Word 기록을 반영했습니다. 선수 ${results.players}명 추가, 경기 ${results.games}개, 타자 ${results.batting}건, 투수 ${results.pitching}건 반영${activatedSeasons.length > 0 ? ` · ${activatedSeasons.join(", ")} 시즌 잠금 해제` : ""}`,
         details: results,
         validation: { processedRows: results.batting + results.pitching, matchedPlayers: results.updated, unmatchedNames: results.players },
-      }), activeSeason);
+      }, 200, activeSeason);
     }
 
     const buffer = await file.arrayBuffer();
@@ -1330,6 +1516,7 @@ export async function POST(request: NextRequest) {
       hasStructuredStatSheet || hasLiveGameStatSheet || seasonTotalTargets.length > 0 || detailedBlockTargets.length > 0;
 
     if (!isStatsUpload && rosterPlayers.length > 0) {
+      run().action = "insert";
       const rosterSeasons = uniqueSeasons([
         ...inferRosterSnapshotSeasons(file.name, "file"),
         ...(hasExplicitSeason ? [requestedSeason] : []),
@@ -1337,11 +1524,11 @@ export async function POST(request: NextRequest) {
       const conflicts = await detectConflicts(rosterPlayers);
 
       if (checkOnly) {
-        return NextResponse.json({ conflicts, total: rosterPlayers.length });
+        return reply({ conflicts, total: rosterPlayers.length });
       }
 
       if (conflicts.length > 0 && !overwrite && !skipConflicts) {
-        return NextResponse.json({ needsConfirm: true, conflicts, total: rosterPlayers.length });
+        return reply({ needsConfirm: true, conflicts, total: rosterPlayers.length });
       }
 
       // "기존 선수 유지" 모드도 명단에는 파일의 모든 선수를 남긴다 (기존 선수 정보만 수정하지 않음)
@@ -1359,20 +1546,19 @@ export async function POST(request: NextRequest) {
         skipConflicts && conflicts.length > 0 ? ` · 이름/배번이 다른 기존 선수 ${conflicts.length}명은 기존 정보 유지` : "";
       const activeSeason = getLatestSeason(rosterSeasons, requestedSeason);
 
-      return withActiveSeasonCookie(NextResponse.json({
+      return reply({
         success: true,
         message: `로스터 반영 완료!${rosterTerm ? ` (${rosterSeasons.join(", ")} ${rosterTerm} 학기 명단)` : ""} 신규 ${initialized.players}명 추가${initialized.updated > 0 ? `, ${initialized.updated}명 업데이트` : ""}${skipped}${skippedCount}${activatedSeasons.length > 0 ? ` · ${activatedSeasons.join(", ")} 시즌 대시보드 활성화` : ""}`,
         details: { ...initialized, seasons: rosterSeasons },
         validation: { processedRows: initialized.batting + initialized.pitching, matchedPlayers: initialized.updated, unmatchedNames: initialized.players },
-      }), activeSeason);
+      }, 200, activeSeason);
     }
 
     let statSeasons = collectFlexibleStatSeasons(workbook, file.name, requestedSeason);
-    if (statSeasons.length === 0) {
-      return NextResponse.json(
-        { error: "지원하지 않는 파일 형식입니다. 시즌 통계 또는 로스터 형식의 파일을 업로드해 주세요." },
-        { status: 400 }
-      );
+    // 기록 파일로도 로스터로도 읽히지 않는 파일은 여기서 멈춘다.
+    // (이전: 시즌을 파일명·현재 시즌으로 추정해 그 시즌 합계 행을 지운 뒤 아무것도 넣지 않았다)
+    if (!isStatsUpload || statSeasons.length === 0) {
+      return reply({ error: "지원하지 않는 파일 형식입니다. 시즌 통계 또는 로스터 형식의 파일을 업로드해 주세요." }, 400);
     }
 
     const results: UploadResults = {
@@ -1388,6 +1574,7 @@ export async function POST(request: NextRequest) {
 
     let savedTerms: string[] = [];
     if (hasLiveGameStatSheet) {
+      run().action = "replace_game";
       const gameSeason = await processLiveGameWorkbook(workbook, file.name, requestedSeason, results);
       statSeasons = [gameSeason];
       results.seasons = statSeasons;
@@ -1396,7 +1583,11 @@ export async function POST(request: NextRequest) {
       savedTerms = await saveTermSnapshots(workbook, file.name, requestedSeason);
     }
 
-    if (hasStructuredStatSheet) {
+    if (hasLiveGameStatSheet) {
+      // 경기 기록지는 위에서 이미 저장했다. 아래 처리기로 다시 넘기지 않는다.
+      // (이전: '타자 기록'·'투수 기록' 시트를 시즌 누적 시트로 한 번 더 읽어, 타석 0인 시즌 합계 행과
+      //  '합계'라는 이름의 선수를 만들었다. 미리보기 테스트에서 드러난 문제)
+    } else if (hasStructuredStatSheet) {
       await processStructuredWorkbook(
         workbook,
         extractSeasonFromFilename(file.name, requestedSeason),
@@ -1424,14 +1615,116 @@ export async function POST(request: NextRequest) {
       ? "해당 경기 데이터를 최신 파일 기준으로 교체했습니다"
       : `시즌 ${statSeasons.join(", ")} 데이터를 최신 파일 기준으로 교체했습니다`;
 
-    return withActiveSeasonCookie(NextResponse.json({
+    return reply({
       success: true,
       message: `업로드 완료! ${replacedScope}. 선수 ${results.players}명 추가, 경기 ${results.games}개, 타자 ${results.batting}건, 투수 ${results.pitching}건 반영${savedTerms.length > 0 ? ` · 학기별 명단/기록: ${savedTerms.join(", ")}` : ""}${activatedSeasons.length > 0 ? ` · ${activatedSeasons.join(", ")} 시즌 잠금 해제` : ""}`,
       details: results,
       validation: { processedRows: results.batting + results.pitching, matchedPlayers: results.updated, unmatchedNames: results.players },
-    }), activeSeason);
+    }, 200, activeSeason);
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : "알 수 없는 에러";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return reply({ error: message }, 500);
   }
+}
+
+function newRun(dryRun: boolean): UploadRun {
+  return {
+    dryRun,
+    ledger: createLedger(),
+    action: "replace_season",
+    nextTempId: -1,
+    tempPlayers: [],
+    playerOverrides: new Map(),
+    syntheticNumberCursor: null,
+  };
+}
+
+/** 장부 → 미리보기 요약. 지워지는 행의 선수 이름을 붙이려고 선수 표를 읽는다 (읽기 전용). */
+async function buildPreview(ledger: UploadLedger): Promise<UploadPreview> {
+  const ids = new Set<number>();
+  for (const table of ["batting_stats", "pitching_stats"] as const) {
+    for (const row of ledger.deleted[table]) if (typeof row.player_id === "number") ids.add(row.player_id);
+  }
+  const players = new Map<number, LedgerPlayer>();
+  const idList = Array.from(ids);
+  for (let index = 0; index < idList.length; index += 200) {
+    const { data } = await client.from("players").select("id,name,number").in("id", idList.slice(index, index + 200));
+    for (const row of (data ?? []) as LedgerPlayer[]) players.set(row.id, row);
+  }
+  return summarizeLedger(ledger, players);
+}
+
+function uploadSourceName(formData: FormData) {
+  const file = formData.get("file");
+  if (file && typeof file === "object" && "name" in file) return String((file as File).name);
+  return formData.get("manual") ? "직접 입력" : "알 수 없는 파일";
+}
+
+/** 변경 기록을 남긴다. 실패해도 업로드는 그대로 두고, 화면에 띄울 경고 문구를 돌려준다. */
+async function writeAuditLog(state: UploadRun, actor: string, note: string): Promise<string | null> {
+  if (!ledgerHasChanges(state.ledger)) return null;
+  try {
+    const entries = ledgerToAuditEntries(state.ledger, { actor, action: state.action, note });
+    const { error } = await client.from("console_audit_log").insert(entries);
+    if (error) throw new Error(error.message);
+    return null;
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    console.warn("console_audit_log 기록 실패:", reason);
+    return `변경 기록을 남기지 못했습니다 (${reason}). 업로드는 저장됐습니다. 운영자에게 알려 주세요.`;
+  }
+}
+
+/**
+ * 업로드.
+ *  - mode=preview : 저장하지 않고 무엇이 추가·교체·삭제되는지 돌려준다.
+ *  - 그 외(저장)   : 먼저 같은 미리보기를 서버에서 다시 계산한다. 다시 채워지지 않는 경기별 기록이
+ *                    1행이라도 지워지면 confirmGameRowDeletion=<행 수>가 정확히 와야 저장한다
+ *                    (화면을 거치지 않은 요청이나, 미리보기 뒤에 데이터가 바뀐 경우를 막는다).
+ *                    저장한 뒤 console_audit_log에 전후 값을 남긴다.
+ */
+export async function POST(request: NextRequest) {
+  const formData = await request.formData();
+  const mode = formData.get("mode") === "preview" ? "preview" : "commit";
+
+  const dry = newRun(true);
+  const dryResult = await uploadRun.run(dry, () => handleUpload(formData));
+  // 저장까지 가지 않는 응답(오류, 선수 충돌 확인, checkOnly)은 그대로 돌려준다
+  if (dryResult.body.success !== true) return toResponse({ ...dryResult, activeSeason: undefined });
+
+  const preview = await buildPreview(dry.ledger);
+  if (mode === "preview") {
+    return NextResponse.json({
+      mode: "preview",
+      preview,
+      warnings: (dryResult.body.details as { warnings?: string[] } | undefined)?.warnings ?? [],
+    });
+  }
+
+  const expected = preview.gameRowsDeleted.rows;
+  if (expected > 0 && Number(formData.get("confirmGameRowDeletion")) !== expected) {
+    return NextResponse.json(
+      {
+        error: `경기별 기록 ${expected}행이 삭제됩니다. 미리보기에서 삭제를 확인한 뒤 다시 저장해 주세요.`,
+        code: GAME_ROW_DELETION_CODE,
+        preview,
+      },
+      { status: 409 }
+    );
+  }
+
+  const session = await verifySessionToken(request.cookies.get(ADMIN_COOKIE)?.value);
+  const actor = session?.email ?? "web-upload";
+
+  const live = newRun(false);
+  const result = await uploadRun.run(live, () => handleUpload(formData));
+  const saved = await buildPreview(live.ledger);
+  const failed = result.status >= 400;
+  const note = `${saved.seasons.join(", ") || "-"} ← ${uploadSourceName(formData)} (웹 업로드${failed ? ` · 저장 중 오류: ${String(result.body.error ?? "")}` : ""})`;
+  const auditWarning = await writeAuditLog(live, actor, note);
+
+  return toResponse({
+    ...result,
+    body: { ...result.body, changes: saved, ...(auditWarning ? { auditWarning } : {}) },
+  });
 }
