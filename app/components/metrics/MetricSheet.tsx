@@ -264,7 +264,7 @@ export default function MetricSheet({
             {rank?.signal?.confidence && (
               <section className="msheet-section" aria-labelledby="msheet-sample" data-testid="msheet-sample">
                 <h3 id="msheet-sample" className="msheet-section-title">{lang === "ko" ? "표본" : "Sample"}</h3>
-                <p className="msheet-formula" data-testid="msheet-sample-line">
+                <p className="msheet-formula msheet-sample-line" data-testid="msheet-sample-line">
                   {lang === "ko"
                     ? `이 값은 ${confidenceLabel(rank.signal.confidence, lang).replace(" · ", " 기준입니다 · ")}`
                     : `Based on ${confidenceLabel(rank.signal.confidence, lang)}`}
