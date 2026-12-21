@@ -26,6 +26,7 @@ export const SCREENS: readonly ScreenDef[] = [
   { id: "signals", href: "/signals", group: "game", labelKo: "시그널", labelEn: "Signals", hintKo: "확인할 경고와 상승세·하락세", hintEn: "Alerts to check and who is trending", keywords: ["시그널", "신호", "signal", "signals", "상황", "상황 센터", "situation", "situations"] },
   { id: "signal-trends", href: "/signals/trends", group: "game", labelKo: "추세", labelEn: "Trends", hintKo: "최근 경기와 그 전을 비교", hintEn: "Recent games against earlier ones", keywords: ["추세", "상승세", "하락세", "흐름", "trend", "trends", "hot", "cold"] },
   { id: "signal-alerts", href: "/signals/alerts", group: "game", labelKo: "경고", labelEn: "Alerts", hintKo: "투구 부담·제구 급변·데이터 이상", hintEn: "Pitch load, control swings, data issues", keywords: ["경고", "알림", "투구 수", "투구 부담", "제구", "데이터 이상", "alert", "alerts", "pitch count"] },
+  { id: "signal-lineup-review", href: "/signals/lineup-review", group: "game", labelKo: "타순 복기", labelEn: "Lineup review", hintKo: "지난 경기 타순을 규칙 타순과 나란히 (참고용)", hintEn: "Past lineups next to a simple rule (reference only)", keywords: ["타순 복기", "타순 규칙", "되돌아보기", "lineup review", "batting order"] },
   { id: "game-review", href: "/game-review", group: "game", labelKo: "경기 리뷰", labelEn: "Game review", hintKo: "경기 기록 다시 보기", hintEn: "Review a game's record", keywords: ["경기 리뷰", "리뷰", "review", "box score"] },
 ];
 

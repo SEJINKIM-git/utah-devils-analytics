@@ -12,6 +12,7 @@
  *  - 감사 기록은 로그인한 운영진에게만 보인다
  *  - 예전 상황 센터 주소는 /signals 로 영구 이동하고 ?season= 이 유지된다
  *  - 기준일(asOf) 이후의 경기는 쓰지 않는다
+ *  - 타순 복기: 고정 안내 문구, 자리가 다른 선수 수와 실제 결과만, 경기 전날까지의 기록만
  *  - 390px 가로 넘침 없음, 누르는 영역 44px, 대비 4.5:1, 한·영, 다크·라이트
  */
 import { webcrypto as crypto } from "node:crypto";
@@ -183,6 +184,32 @@ for (const width of [390, 1280]) {
       check(`[${tag}] 빈 상태 /signals/alerts: 투구 기록이 없다고 알린다`, ko ? noPitch.includes("경기별 투구 기록이 없어") : noPitch.includes("no game-by-game pitching records"), noPitch);
       check(`[${tag}] 빈 상태 /signals/alerts: 경고 없음 문구`, (await page.getByTestId("signals-no-alerts").count()) === 1);
 
+      // ── 타순 복기 (참고용) ──
+      await page.goto(`${BASE}/signals/lineup-review?season=${SEASON}`, { waitUntil: "networkidle" });
+      const caveat = await text(page, "lineup-caveat");
+      check(`[${tag}] 타순 복기: 고정 안내 문구`, caveat === (ko ? "경기 수가 적어 규칙의 효과를 판단할 수 없습니다. 참고용입니다." : "There are too few games to judge whether the rule works. For reference only."), caveat);
+      const lineupGames = await page.getByTestId("lineup-game").evaluateAll((nodes) => nodes.map((node) => ({ status: node.getAttribute("data-status"), different: node.getAttribute("data-different") })));
+      check(`[${tag}] 타순 복기: 경기 4개 (최근 순), 첫 경기는 이전 기록 없음`, lineupGames.length === 4 && lineupGames[3].status === "no-prior-records" && lineupGames.slice(0, 3).every((item) => item.status === "ok" && /^\d$/.test(item.different)), JSON.stringify(lineupGames));
+      const firstGame = page.getByTestId("lineup-game").first();
+      const lineSummary = ((await firstGame.locator("summary").textContent()) || "").replace(/\s+/g, " ");
+      check(`[${tag}] 타순 복기: 자리가 다른 선수 수와 실제 결과`, (ko ? /자리가 다른 선수 \d명 · 실제 결과 \d+ : \d+/ : /\d players in different slots · Actual result \d+ : \d+/).test(lineSummary), lineSummary);
+      await firstGame.locator("summary").click();
+      const used = ((await firstGame.getByTestId("lineup-used-through").textContent()) || "");
+      check(`[${tag}] 타순 복기: 경기(04-11) 전날까지의 기록만 썼다고 적는다`, used.includes("2026-04-10") && (ko ? used.includes("경기 3개") : used.includes("3 games")), used);
+      check(`[${tag}] 타순 복기: 실제·규칙 타순 나란히`, (await firstGame.locator(".signals-lineup").count()) === 2 && (await firstGame.locator(".signals-lineup").first().locator("li").count()) === 8);
+      const pageText = ((await page.getByTestId("signals-lineup-page").textContent()) || "");
+      check(`[${tag}] 타순 복기: 판단·예측 표현이 없다`, !/검증됨|효과 입증|최적|승리 확률|optimal|win probability|proven/i.test(pageText));
+      check(`[${tag}] 타순 복기 가로 넘침 없음`, (await overflow(page)) <= 0, String(await overflow(page)));
+      for (const selector of [".signals-caveat", ".signals-lineup-value", ".signals-lineup-name"]) {
+        const ratio = await contrastOf(page, selector);
+        check(`[${tag}] 대비 4.5:1 ${selector}`, ratio !== null && ratio >= 4.5, ratio?.toFixed(2));
+      }
+      await shot(page, `signals-lineup-${tag}`);
+      await page.goto(`${BASE}/signals/lineup-review?season=${EMPTY_SEASON}`, { waitUntil: "networkidle" });
+      const emptyLineup = await text(page, "signals-no-games");
+      check(`[${tag}] 빈 상태 /signals/lineup-review`, ko ? emptyLineup === `${EMPTY_SEASON} 시즌은 경기별 기록이 없어 타순을 되돌아볼 수 없습니다. 경기 기록지를 올리면 표시됩니다.` : emptyLineup.includes("lineups cannot be reviewed"), emptyLineup);
+      check(`[${tag}] 빈 시즌에도 고정 안내 문구는 나온다`, (await page.getByTestId("lineup-caveat").count()) === 1);
+
       // ── 메뉴·검색 ──
       await page.goto(`${BASE}/signals?season=${SEASON}`, { waitUntil: "networkidle" });
       const crumbs = (await page.locator(".crumb-item").allTextContents()).map((value) => value.replace("›", "").trim());
@@ -260,6 +287,13 @@ for (const route of ["/situations", "/situations/hub", "/situations/offense", "/
   check("[API] asOf 이전 기록만: 전날 기준 경기 수는 3", trendBefore.body?.status?.gamesTotal === 3 && (trendBefore.body?.all || []).every((item) => item.games <= 3), JSON.stringify(trendBefore.body?.status));
   const empty = await get(`season=${EMPTY_SEASON}&kind=trend`);
   check("[API] 경기별 기록이 없는 시즌: 빈 목록", empty.status === 200 && empty.body?.gamesWithRecords === 0 && empty.body?.all?.length === 0 && empty.body?.rising?.length === 0);
+  const lineup = await get(`season=${SEASON}&kind=lineup-review`);
+  check("[API] kind=lineup-review 200, 안내 문구 포함", lineup.status === 200 && lineup.body?.games?.length === 4 && lineup.body?.caveat?.ko?.includes("참고용"));
+  check("[API] 타순 복기: 경기마다 전날까지만 썼다", (lineup.body?.games || []).every((item) => item.usedThrough < item.date));
+  check("[API] 타순 복기: 저장된 타순이 있는 경기는 saved", lineup.body?.games?.[0]?.actualSource === "saved" && lineup.body?.games?.[1]?.actualSource === "record-order");
+  const lineupBefore = await get(`season=${SEASON}&kind=lineup-review&asOf=2026-04-10`);
+  check("[API] 타순 복기: 기준일 이후 경기는 없다", lineupBefore.body?.games?.length === 3 && lineupBefore.body.games.every((item) => item.date <= "2026-04-10"));
+  check("[API] 타순 복기: 기준일을 당겨도 지난 경기의 규칙 타순은 같다", JSON.stringify(lineupBefore.body?.games?.[0]?.rule) === JSON.stringify(lineup.body?.games?.[1]?.rule));
   check("[API] kind 없음 → 400", (await get(`season=${SEASON}`)).status === 400);
   check("[API] 예측 종류는 없다 (kind=predict → 400)", (await get(`season=${SEASON}&kind=predict`)).status === 400);
   check("[API] season 형식 오류 → 400", (await get(`season=Career&kind=trend`)).status === 400);

@@ -7,6 +7,7 @@
 import { createMetricQuery, loadMetricDataset } from "@/lib/metrics/query";
 import { appendCareerSeasonIfNeeded } from "@/lib/careerStats";
 import { type Alert, type AlertGame, buildAlerts, countAlerts } from "@/lib/signals/alerts";
+import { type LineupReview, type ReviewGame, type SavedLineup, lineupReview } from "@/lib/signals/lineupReview";
 import { type SeasonTrends, assertAsOf, seasonTrends } from "@/lib/signals/trend";
 
 type Supabase = Parameters<typeof loadMetricDataset>[0];
@@ -96,4 +97,25 @@ export async function loadRecentAudit(supabase: Supabase, limit: number): Promis
   } catch {
     return null;
   }
+}
+
+// ── 타순 규칙 되돌아보기 ─────────────────────────────────────────────────────
+
+/** 저장된 타순(lineups)과 경기별 타격 기록을 읽어 되돌아보기를 만든다. 읽기만 한다. */
+export async function loadLineupReview(
+  supabase: Supabase,
+  options: { season?: string | null; preferredSeason?: string | null; asOf?: string | null } = {}
+): Promise<{ center: SignalCenter; review: LineupReview }> {
+  const center = await loadSignalCenter(supabase, options);
+  const [{ dataset }, gamesResult, lineupsResult] = await Promise.all([
+    loadMetricDataset(supabase, { preferredSeason: options.preferredSeason }),
+    supabase.from("games").select("*"),
+    supabase.from("lineups").select("*"),
+  ]);
+  const games = ((gamesResult as { data?: ReviewGame[] | null }).data ?? dataset.games) as ReviewGame[];
+  const lineups = ((lineupsResult as { data?: SavedLineup[] | null }).data ?? []) as SavedLineup[];
+  const review = center.computable
+    ? lineupReview({ players: dataset.players, games, batting: dataset.batting, lineups }, center.season, { asOf: center.asOf })
+    : { season: center.season, asOf: center.asOf, rule: { ko: "", en: "" }, games: [] };
+  return { center, review };
 }
