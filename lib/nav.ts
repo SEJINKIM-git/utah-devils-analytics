@@ -20,7 +20,8 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     id: "game", labelKo: "경기", labelEn: "Games", home: "/schedule",
     items: [
       { href: "/schedule", labelKo: "일정", labelEn: "Schedule", icon: "calendar", match: ["/calendar"] },
-      { href: "/situations/hub", labelKo: "상황 센터", labelEn: "Situations", icon: "zap", match: ["/situations"] },
+      // 예전 상황 센터(/situations/*)는 /signals 로 영구 이동한다 (next.config.js)
+      { href: "/signals", labelKo: "시그널", labelEn: "Signals", icon: "zap" },
       { href: "/game-review", labelKo: "경기 리뷰", labelEn: "Game review", icon: "review" },
     ],
   },

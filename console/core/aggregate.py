@@ -15,6 +15,7 @@ import re
 
 import pandas as pd
 
+from .signals import data_rule
 from .stats import BATTING_COUNTS, add_batting_rates, add_pitching_rates, ip_to_outs
 
 SEASON_RE = re.compile(r"^20\d{2}$")
@@ -190,9 +191,9 @@ def data_health(players, bat_raw, pit_raw, games) -> pd.DataFrame:
                 ip_to_outs(v)
             except ValueError:
                 bad_ip += 1
-        add("error", "pitching_stats", "이닝 표기 오류(소수점 아래 3 이상)", bad_ip)
+        add("error", "pitching_stats", data_rule("ip-notation")["ko"], bad_ip)
     cp = canonical_players(players)
-    add("warning", "players", "(배번, 이름)이 같은 중복 선수 레코드", (cp["id"] != cp["canonical_id"]).sum())
+    add("warning", "players", data_rule("duplicate-player")["ko"], (cp["id"] != cp["canonical_id"]).sum())
     name_conflict = players.groupby(players["name"].str.replace(r"\s+", "", regex=True))["number"].nunique()
     add("info", "players", "같은 이름에 배번이 여러 개 (동명이인 또는 배번 변경)", (name_conflict > 1).sum())
     return pd.DataFrame(rows, columns=["수준", "영역", "내용", "건수"])

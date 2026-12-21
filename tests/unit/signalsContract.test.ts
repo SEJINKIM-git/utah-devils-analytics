@@ -9,6 +9,7 @@ import { EMPTY_BATTING, EMPTY_PITCHING } from "@/lib/metrics";
 import { SIGNAL_CONFIG } from "@/lib/signals/config";
 import { confidenceFor, confidenceGrade, confidenceLabel, gradeRuleText } from "@/lib/signals/confidence";
 import { shrink, shrinkValue } from "@/lib/signals/shrinkage";
+import { duplicateExtraRecords, isValidIpNotation } from "@/lib/signals/alerts";
 
 const cases = JSON.parse(readFileSync(path.resolve(__dirname, "../fixtures/contracts/signal-cases.json"), "utf8"));
 
@@ -77,4 +78,13 @@ describe("보정값 (합계에서 계산)", () => {
     expect(s.value).toBeCloseTo((6 / 39) * 15, 12);
     expect(s.teamDisplay).toBe("2.00");
   });
+});
+
+describe("계약: 데이터 이상 규칙 (콘솔 데이터 점검과 같은 판정)", () => {
+  for (const c of cases.ip_notation) {
+    it(`이닝 표기 ${c.label}`, () => expect(isValidIpNotation(c.ip)).toBe(c.valid));
+  }
+  for (const c of cases.duplicate_players) {
+    it(`중복 선수 ${c.label}`, () => expect(duplicateExtraRecords(c.players)).toBe(c.extra));
+  }
 });

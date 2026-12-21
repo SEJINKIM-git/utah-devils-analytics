@@ -333,7 +333,7 @@ for (const width of [390, 1280]) {
 {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const page = await context.newPage();
-  for (const route of ["/", "/records", "/lineup", "/compare", "/team-analysis", "/situations/hub", "/situations/offense", "/situations/defense", "/situations/game-notes", "/situations/post-game", "/schedule", "/calendar", "/game-review", `/players/${PLAYER_ID}`]) {
+  for (const route of ["/", "/records", "/lineup", "/compare", "/team-analysis", "/signals", "/signals/trends", "/signals/alerts", "/schedule", "/calendar", "/game-review", `/players/${PLAYER_ID}`]) {
     const response = await page.goto(`${BASE}${route}?season=${SEASON}`, { waitUntil: "domcontentloaded" });
     const url = new URL(page.url());
     check(`[기존 주소] ${route}`, response?.status() === 200 && url.pathname === route && url.searchParams.get("season") === SEASON, `${response?.status()} ${page.url()}`);

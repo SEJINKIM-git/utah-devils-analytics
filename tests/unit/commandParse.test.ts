@@ -60,10 +60,13 @@ describe("parseCommand", () => {
     expect(parse("가").players.map((p) => p.id)).toEqual([1, 3]);
   });
 
-  it("화면: 순위, 일정, 득점권", () => {
+  it("화면: 순위, 일정, 시그널", () => {
     expect(parse("순위").intent).toMatchObject({ type: "screen", screen: { href: "/records" } });
     expect(parse("일정").intent).toMatchObject({ type: "screen", screen: { href: "/schedule" } });
-    expect(parse("득점권").intent).toMatchObject({ type: "screen", screen: { href: "/situations/offense" } });
+    expect(parse("시그널").intent).toMatchObject({ type: "screen", screen: { href: "/signals" } });
+    expect(parse("상황 센터").intent).toMatchObject({ type: "screen", screen: { href: "/signals" } });
+    expect(parse("상승세").intent).toMatchObject({ type: "screen", screen: { href: "/signals/trends" } });
+    expect(parse("투구 수").intent).toMatchObject({ type: "screen", screen: { href: "/signals/alerts" } });
     expect(parse("schedule").intent).toMatchObject({ type: "screen", screen: { href: "/schedule" } });
   });
 
