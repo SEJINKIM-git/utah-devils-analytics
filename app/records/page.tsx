@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import { createClient } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
 import Link from "next/link";
@@ -7,7 +8,10 @@ import MetricValue from "@/app/components/metrics/MetricValue";
 import { appendCareerSeasonIfNeeded } from "@/lib/careerStats";
 import { metricShortName } from "@/lib/metrics";
 import { createMetricQuery, loadMetricDataset } from "@/lib/metrics/query";
-import { buildRecordsTables } from "@/lib/metrics/recordsTable";
+import { buildRecordsTables, withRankAndConfidence } from "@/lib/metrics/recordsTable";
+import { SIGNAL_CONFIG } from "@/lib/signals/config";
+import { confidenceLabel } from "@/lib/signals/confidence";
+import { formatIP } from "@/lib/statFormatting";
 import { getPlayerDisplayName } from "@/lib/playerDisplay";
 import { ACTIVE_SEASON_COOKIE, normalizeSelectedSeason } from "@/lib/season";
 import { t, Lang } from "@/lib/translations";
@@ -48,22 +52,41 @@ export default async function RecordsPage({
   );
   const season = normalizeSelectedSeason(params.season, seasons, preferredSeason || "2025", preferredSeason);
 
-  const { batting: battingWithPlayers, pitching: pitchingWithPlayers } = buildRecordsTables(query, season);
+  const tables = buildRecordsTables(query, season);
+  // 순위 번호를 붙이고, 표본이 적은 선수는 번호 없이 아래에 따로 묶는다 (값은 그대로)
+  const battingRanked = withRankAndConfidence(tables.batting, "batting", (row) => row.pa, (row) => row.ops);
+  const pitchingRanked = withRankAndConfidence(tables.pitching, "pitching", (row) => row.outs, (row) => row.era);
+  const battingWithPlayers = battingRanked.rows;
+  const pitchingWithPlayers = pitchingRanked.rows;
+  const rankHeader = lang === "ko" ? "순위" : "Rank";
+  const sampleHeader = lang === "ko" ? "표본" : "Sample";
+  const lowBattingNote =
+    lang === "ko"
+      ? `표본 적음 (타석 ${SIGNAL_CONFIG.confidence.battingPa.medium} 미만) · 순위를 매기지 않습니다`
+      : `Small sample (under ${SIGNAL_CONFIG.confidence.battingPa.medium} PA) · not ranked`;
+  const lowPitchingNote =
+    lang === "ko"
+      ? `표본 적음 (${formatIP(SIGNAL_CONFIG.confidence.pitchingOuts.medium / 3)}이닝 미만) · 순위를 매기지 않습니다`
+      : `Small sample (under ${formatIP(SIGNAL_CONFIG.confidence.pitchingOuts.medium / 3)} IP) · not ranked`;
 
   // 표 머리글: 지표 이름은 사전에서 온다. 누르면 지표 설명 시트가 열린다
   const column = (code: string) => ({ label: metricShortName(code, lang), code });
   const batHeaders: Array<{ label: string; code?: string }> = [
+    { label: rankHeader },
     { label: "#" },
     { label: t("batting.name", lang) },
     ...["PA", "AB", "H", "2B", "3B", "HR", "RBI", "BB", "SO", "SB", "AVG", "OBP"].map(column),
     { label: "OPS", code: "OPS" },
+    { label: sampleHeader },
   ];
   const pitHeaders: Array<{ label: string; code?: string }> = [
+    { label: rankHeader },
     { label: "#" },
     { label: t("batting.name", lang) },
     ...["W", "L", "SV", "IP", "HA", "ER", "BBA", "K"].map(column),
     { label: "ERA", code: "ERA" },
     { label: "WHIP", code: "WHIP" },
+    { label: sampleHeader },
   ];
 
   const seasonLabel = season === "Career" ? t("site.career", lang) : `${season} ${t("site.season", lang)}`;
@@ -95,8 +118,8 @@ export default async function RecordsPage({
           </span>
         </h2>
         {battingWithPlayers && battingWithPlayers.length > 0 ? (
-          <div className="app-table-shell" style={{ borderRadius: 20, overflow: "hidden" }}>
-            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+          <div className="app-table-shell" style={{ borderRadius: 20, overflowX: "auto" }}>
+            <table className="records-table" style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
               <thead>
                 <tr style={{ borderBottom: `1px solid rgba(255,255,255,0.05)` }}>
                   {batHeaders.map((h) => (
@@ -125,7 +148,14 @@ export default async function RecordsPage({
               </thead>
               <tbody>
                 {battingWithPlayers.map((b, i) => (
-                  <tr key={i} style={{ borderBottom: `1px solid ${C.borderSubtle}` }}>
+                  <Fragment key={i}>
+                  {i === battingRanked.lowStart && (
+                    <tr className="records-low-group" data-testid="records-low-batting">
+                      <td colSpan={batHeaders.length}>{lowBattingNote}</td>
+                    </tr>
+                  )}
+                  <tr style={{ borderBottom: `1px solid ${C.borderSubtle}` }} data-rank={b.rankNo ?? ""}>
+                    <td className="num" style={{ padding: "12px", fontWeight: 700 }}>{b.rankNo ?? "–"}</td>
                     <td style={{ padding: "12px", color: C.whiteDim, fontWeight: 700 }}>{b.player.number}</td>
                     <td style={{ padding: "12px", fontWeight: 700 }}>
                       <Link
@@ -183,7 +213,11 @@ export default async function RecordsPage({
                         </span>
                       </div>
                     </td>
+                    <td style={{ padding: "12px" }}>
+                      <span className={`metric-sample metric-sample-${b.confidence.grade}`}>{confidenceLabel(b.confidence, lang)}</span>
+                    </td>
                   </tr>
+                  </Fragment>
                 ))}
               </tbody>
             </table>
@@ -204,8 +238,8 @@ export default async function RecordsPage({
           </span>
         </h2>
         {pitchingWithPlayers && pitchingWithPlayers.length > 0 ? (
-          <div className="app-table-shell" style={{ borderRadius: 20, overflow: "hidden" }}>
-            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+          <div className="app-table-shell" style={{ borderRadius: 20, overflowX: "auto" }}>
+            <table className="records-table" style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
               <thead>
                 <tr style={{ borderBottom: `1px solid rgba(255,255,255,0.05)` }}>
                   {pitHeaders.map((h) => (
@@ -234,7 +268,14 @@ export default async function RecordsPage({
               </thead>
               <tbody>
                 {pitchingWithPlayers.map((p, i) => (
-                  <tr key={i} style={{ borderBottom: `1px solid ${C.borderSubtle}` }}>
+                  <Fragment key={i}>
+                  {i === pitchingRanked.lowStart && (
+                    <tr className="records-low-group" data-testid="records-low-pitching">
+                      <td colSpan={pitHeaders.length}>{lowPitchingNote}</td>
+                    </tr>
+                  )}
+                  <tr style={{ borderBottom: `1px solid ${C.borderSubtle}` }} data-rank={p.rankNo ?? ""}>
+                    <td className="num" style={{ padding: "12px", fontWeight: 700 }}>{p.rankNo ?? "–"}</td>
                     <td style={{ padding: "12px", color: C.whiteDim, fontWeight: 700 }}>{p.player.number}</td>
                     <td style={{ padding: "12px", fontWeight: 700 }}>{getPlayerDisplayName(p.player.name, lang)}</td>
                     <td style={{ padding: "12px", fontWeight: 700, color: p.w > 0 ? "#22c55e" : C.white }}>{p.w}</td>
@@ -258,7 +299,11 @@ export default async function RecordsPage({
                     <td style={{ padding: "12px" }}>
                       <MetricValue code="WHIP" value={p.whip} target={{ player: p.player.id }} season={season} />
                     </td>
+                    <td style={{ padding: "12px" }}>
+                      <span className={`metric-sample metric-sample-${p.confidence.grade}`}>{confidenceLabel(p.confidence, lang)}</span>
+                    </td>
                   </tr>
+                  </Fragment>
                 ))}
               </tbody>
             </table>

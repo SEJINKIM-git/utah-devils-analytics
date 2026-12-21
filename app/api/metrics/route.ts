@@ -6,6 +6,7 @@ import { NextRequest } from "next/server";
 import { METRICS, getMetric } from "@/lib/metrics";
 import { parseMetricRequest } from "@/lib/metrics/request";
 import { createMetricQuery, loadMetricDataset } from "@/lib/metrics/query";
+import { metricSignal } from "@/lib/signals/season";
 
 /**
  * 지표 조회 API (읽기 전용, GET만 있다).
@@ -43,14 +44,17 @@ export async function GET(request: NextRequest) {
       // target이 선수면 그 선수의 줄을 함께 준다 (같은 사람의 다른 선수 id로 물어도 찾는다)
       const identityKey = "player" in req.target ? query.identityOf(req.target.player) : null;
       const me = identityKey ? result.entries.find((entry) => entry.identityKey === identityKey) ?? null : null;
-      return Response.json({ mode: req.mode, metric, target: req.target, me, ...result });
+      // 표본 신뢰도와 보정값 (설명 시트용). 순위·값에는 영향을 주지 않는다.
+      const signal = metricSignal(query, req.target, req.code, req.season, { scope: req.scope });
+      return Response.json({ mode: req.mode, metric, target: req.target, me, signal, ...result });
     }
     if (req.mode === "history") {
       const items = query.history(req.target, req.code, { from: req.from, to: req.to, by: req.by, scope: req.scope });
       return Response.json({ mode: req.mode, metric, target: req.target, by: req.by, items });
     }
     const result = query.point(req.target, req.code, req.season, { scope: req.scope });
-    return Response.json({ mode: req.mode, metric, target: req.target, ...result });
+    const signal = metricSignal(query, req.target, req.code, req.season, { scope: req.scope });
+    return Response.json({ mode: req.mode, metric, target: req.target, signal, ...result });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : "알 수 없는 에러";
     console.error("지표 조회 에러:", message);
