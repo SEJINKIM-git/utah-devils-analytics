@@ -94,7 +94,8 @@ Vercel에는 올릴 수 없습니다 (Python). Community Cloud 또는 Render 같
    | `supabase.anon_key` | 운영진 **로그인**용 (Supabase Auth 이메일+비밀번호) | 로그인 불가 |
    | `supabase.service_role_key` | 데이터 읽기·쓰기. RLS를 우회하므로 서버(Streamlit 프로세스)에만 둔다 | 데모 모드 |
    | `openai.api_key` | AI 리포트 생성 | 리포트 버튼 대신 안내 |
-   | `openai.model` | 선택, 기본 `gpt-4o` | 기본값 |
+   | `openai.model` | 선택, 기본 `gpt-6.3-astra`. `gpt-4o-mini` 같은 gpt-4 계열로 되돌릴 수 있음 | 기본값 |
+   | `openai.reasoning_effort` | 선택, 기본 `high` (`low`·`medium`·`high`·`xhigh`). 추론 모델에만 적용 | 기본값 |
 
    secrets.toml 파일은 커밋하지 않습니다 (.gitignore). 키를 바꾸면 앱이 자동으로 다시 시작됩니다.
 3. **관리자 인증**: 화면을 열면 로그인 폼이 먼저 뜹니다. Supabase Auth로 이메일·비밀번호를 확인한 뒤 `admin_members`에서

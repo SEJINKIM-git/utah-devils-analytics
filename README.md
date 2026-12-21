@@ -10,7 +10,7 @@
 
 ![Next.js](https://img.shields.io/badge/Next.js-16-black?style=flat-square&logo=next.js)
 ![Supabase](https://img.shields.io/badge/Supabase-PostgreSQL-3ECF8E?style=flat-square&logo=supabase)
-![OpenAI](https://img.shields.io/badge/OpenAI-GPT--4o-412991?style=flat-square&logo=openai)
+![OpenAI](https://img.shields.io/badge/OpenAI-GPT--6.3_Astra-412991?style=flat-square&logo=openai)
 ![Vercel](https://img.shields.io/badge/Vercel-Seoul_icn1-black?style=flat-square&logo=vercel)
 
 **Live:** https://utah-devils-analytics.vercel.app
@@ -40,7 +40,7 @@ through real operational feedback.
 | **Dashboard** | Team KPIs, batting & pitching leaderboards, auto-calculated OPS / ERA / WHIP |
 | **Player Detail** | Season-by-season trend charts, AI analysis report per player |
 | **Player Comparison** | Radar chart comparison across 5 dimensions |
-| **AI Team Analysis** | GPT-4o powered team strengths, weaknesses & strategic recommendations |
+| **AI Team Analysis** | GPT-6.3 Astra powered team strengths, weaknesses & strategic recommendations |
 | **AI Game Review** | Post-game AI feedback from field notes or uploaded game records |
 | **Lineup Simulator** | Drag-and-drop batting order with real-time projected AVG / OBP / OPS |
 | **Schedule Calendar** | Monthly game calendar with W/L/D result tracking |
@@ -53,7 +53,7 @@ through real operational feedback.
 ```
 Frontend      Next.js 16 (App Router, React Server Components)
 Database      Supabase (PostgreSQL, Row Level Security)
-AI Engine     OpenAI API (GPT-4o)
+AI Engine     OpenAI API (GPT-6.3 Astra for analysis, GPT-4o mini for extraction)
 Deployment    Vercel (Seoul Edge, icn1)
 Language      TypeScript
 Styling       Tailwind CSS
@@ -78,9 +78,9 @@ Charts        Chart.js
                │  Supabase Client      │  OpenAI SDK
 ┌──────────────▼──────────┐  ┌─────────▼─────────────────┐
 │   Supabase (PostgreSQL) │  │      OpenAI API            │
-│   ├─ players            │  │      Model: gpt-4o         │
-│   ├─ batting_stats      │  │      Structured prompts    │
-│   ├─ pitching_stats     │  │      temp: 0.4             │
+│   ├─ players            │  │  Analysis: gpt-6.3-astra   │
+│   ├─ batting_stats      │  │  Extraction: gpt-4o-mini   │
+│   ├─ pitching_stats     │  │  Models set by env vars    │
 │   ├─ games              │  └───────────────────────────┘
 │   └─ lineups            │
 │   RLS: per-role policy  │
@@ -116,8 +116,40 @@ the database itself, not application code.
 
 **Structured AI prompting**  
 Derived metrics are computed before the prompt is built.
-GPT-4o receives calculated numbers, not raw counting stats.
-`temperature: 0.4` reduces hallucination on numerical reasoning.
+The model receives calculated numbers, not raw counting stats, and is
+told to quote them as given, to flag small samples, and to separate
+recorded facts from its own interpretation.
+
+**AI models by task, switchable by environment variable**  
+The platform moved from the GPT-4o family to **GPT-6.3 Astra** for
+analysis. Each AI call picks its model by task, and every model name
+lives in an environment variable — changing models is a Vercel setting
+plus a redeploy, with no code change (`lib/aiModel.ts`).
+
+| Feature | Route | Model (default) | Reasoning effort |
+|---|---|---|---|
+| Player analysis | `/api/analyze` | `gpt-6.3-astra` | `medium` |
+| Team / season analysis | `/api/analyze-team` | `gpt-6.3-astra` | `high` |
+| Game review (interpretation) | `/api/game-review` | `gpt-6.3-astra` | `medium` |
+| Game review (translating a finished review) | `/api/game-review` | `gpt-4o-mini` | — (`temperature 0.2`) |
+| Game-note extraction to JSON | `/api/parse-game-notes` | `gpt-4o-mini` | — (`temperature 0.1`) |
+
+| Variable | Default | Used for |
+|---|---|---|
+| `OPENAI_MODEL` | `gpt-6.3-astra` | Interpretation and analysis |
+| `OPENAI_LIGHT_MODEL` | `gpt-4o-mini` | Simple extraction and format conversion |
+| `OPENAI_REASONING_EFFORT` | `medium` | Player analysis, game review (`low` · `medium` · `high` · `xhigh`) |
+| `OPENAI_TEAM_REASONING_EFFORT` | `high` | Team / season analysis |
+
+Unset or empty variables fall back to the defaults. Parameters a model
+does not accept are never sent: reasoning models get `reasoning_effort`
+and no `temperature`; GPT-4-family models get `temperature` and no
+`reasoning_effort`. A failed AI call returns a clear error and is not
+retried or silently rerouted to another paid model.
+
+> OpenAI lists `gpt-4o-mini` as deprecated with a shutdown date of
+> January 14, 2027. Before then, set `OPENAI_LIGHT_MODEL` to its listed
+> replacement (`gpt-6-luna`) — see HANDOVER.md §11-3.
 
 **Computed columns**  
 `total_bases` uses PostgreSQL `GENERATED ALWAYS AS` —
@@ -140,6 +172,11 @@ NEXT_PUBLIC_SUPABASE_URL=your_supabase_url
 NEXT_PUBLIC_SUPABASE_ANON_KEY=your_anon_key
 SUPABASE_SERVICE_ROLE_KEY=your_service_role_key
 OPENAI_API_KEY=your_openai_key
+# Optional — defaults shown
+OPENAI_MODEL=gpt-6.3-astra
+OPENAI_LIGHT_MODEL=gpt-4o-mini
+OPENAI_REASONING_EFFORT=medium
+OPENAI_TEAM_REASONING_EFFORT=high
 ```
 
 ```bash
@@ -150,7 +187,6 @@ npm run dev
 
 ## Roadmap
 
-- [ ] Situation-centric game logging (inning / base state / leverage)
 - [ ] AI Action Cards for in-game decision support
 - [ ] Similar Cases retrieval engine
 - [ ] Post-Game Decision Review (structured judgment retrospective)
