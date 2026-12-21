@@ -143,7 +143,7 @@ for (const width of [390, 1280]) {
       check(`[${tag}] 팔레트 닫힘`, (await page.locator(".cmdk").count()) === 0);
       check(`[${tag}] 시트 제목 ${metricName}`, ((await page.locator("#msheet-title").textContent()) || "").trim() === metricName);
       check(`[${tag}] 시트에 코드 OBP`, ((await page.locator(".msheet-code").textContent()) || "").trim() === "OBP");
-      check(`[${tag}] 계산법 표시`, ((await page.locator(".msheet-formula").textContent()) || "").includes("÷"));
+      check(`[${tag}] 계산법 표시`, ((await page.locator(".msheet-formula:not(.msheet-sample-line)").textContent()) || "").includes("÷"));
       await page.locator('[data-testid="msheet-team-value"]').filter({ hasText: /\d|---/ }).waitFor({ timeout: 10_000 }).catch(() => {});
       const teamValue = ((await page.locator('[data-testid="msheet-team-value"]').textContent()) || "").trim();
       check(`[${tag}] 팀 값 표시`, /^(\d?\.\d{3}|---)$/.test(teamValue), teamValue);
