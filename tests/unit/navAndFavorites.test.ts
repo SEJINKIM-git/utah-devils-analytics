@@ -18,7 +18,7 @@ describe("메뉴 묶음", () => {
 
   it("기존 메뉴 8개의 주소가 그대로 들어 있다", () => {
     const hrefs = NAV_GROUPS.flatMap((g) => g.items.map((i) => i.href));
-    for (const href of ["/", "/records", "/lineup", "/compare", "/team-analysis", "/situations/hub", "/upload", "/schedule"]) {
+    for (const href of ["/", "/records", "/lineup", "/compare", "/team-analysis", "/signals", "/upload", "/schedule"]) {
       expect(hrefs, href).toContain(href);
     }
     expect(new Set(hrefs).size).toBe(hrefs.length);
@@ -41,9 +41,11 @@ describe("메뉴 묶음", () => {
     expect(at("/players/12")).toEqual(["player", null]);
     expect(at("/schedule")).toEqual(["game", "/schedule"]);
     expect(at("/calendar")).toEqual(["game", "/schedule"]);
-    expect(at("/situations/hub")).toEqual(["game", "/situations/hub"]);
-    expect(at("/situations/offense")).toEqual(["game", "/situations/hub"]);
-    expect(at("/situations/7")).toEqual(["game", "/situations/hub"]);
+    expect(at("/signals")).toEqual(["game", "/signals"]);
+    expect(at("/signals/trends")).toEqual(["game", "/signals"]);
+    expect(at("/signals/alerts")).toEqual(["game", "/signals"]);
+    // 예전 상황 센터 주소는 메뉴에 없다 (/signals 로 영구 이동)
+    expect(at("/situations/hub")).toBeNull();
     expect(at("/game-review")).toEqual(["game", "/game-review"]);
     expect(at("/upload")).toEqual(["admin", "/upload"]);
     expect(at("/files")).toEqual(["admin", "/upload"]);
@@ -69,14 +71,14 @@ describe("현재 위치", () => {
     expect(labels("/records")).toEqual(["팀", "기록"]);
     expect(labels("/")).toEqual(["팀", "대시보드"]);
     expect(labels("/schedule")).toEqual(["팀", "경기", "일정"]);
-    expect(labels("/situations/offense")).toEqual(["팀", "경기", "상황 센터"]);
+    expect(labels("/signals/trends")).toEqual(["팀", "경기", "시그널"]);
     expect(labels("/compare")).toEqual(["팀", "선수", "선수 비교"]);
     expect(labels("/upload")).toEqual(["팀", "관리", "업로드"]);
     expect(labels("/login")).toEqual([]);
   });
 
   it("3단계 이하이고, 마지막 칸은 링크가 아니다", () => {
-    for (const path of ["/", "/records", "/players/3", "/situations/hub", "/game-review", "/files"]) {
+    for (const path of ["/", "/records", "/players/3", "/signals", "/game-review", "/files"]) {
       const crumbs = buildCrumbs(path, "ko", "가선수");
       expect(crumbs.length, path).toBeLessThanOrEqual(3);
       expect(crumbs[crumbs.length - 1].href, path).toBeUndefined();
