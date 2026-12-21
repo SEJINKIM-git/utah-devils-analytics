@@ -1,9 +1,7 @@
 export const runtime = "nodejs";
 
-import OpenAI from "openai";
 import { NextRequest, NextResponse } from "next/server";
-
-const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY! });
+import { aiErrorResponse, runChat } from "@/lib/aiModel";
 
 // ── Types (exported for UI) ───────────────────────────────────────────────────
 
@@ -150,22 +148,20 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "메모 텍스트가 너무 짧습니다" }, { status: 400 });
     }
 
-    const completion = await openai.chat.completions.create({
-      model: "gpt-4o-mini",
-      messages: [
-        { role: "system", content: SYSTEM_PROMPT },
-        { role: "user",   content: SCHEMA_PROMPT + text.trim() },
-      ],
+    // 메모 → JSON 추출은 단순 작업이라 가벼운 모델(OPENAI_LIGHT_MODEL)을 쓴다
+    const raw = await runChat("light", {
+      system: SYSTEM_PROMPT,
+      user: SCHEMA_PROMPT + text.trim(),
       temperature: 0.1,
-      response_format: { type: "json_object" },
+      json: true,
     });
-
-    const raw = completion.choices[0].message.content ?? "{}";
     const parsed: ParsedGameNotes = JSON.parse(raw);
 
     return NextResponse.json(parsed);
 
   } catch (e: unknown) {
+    const ai = aiErrorResponse(e);
+    if (ai) return NextResponse.json(ai.body, { status: ai.status });
     return NextResponse.json(
       { error: e instanceof Error ? e.message : "파싱 오류" },
       { status: 500 }

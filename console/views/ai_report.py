@@ -1,5 +1,6 @@
 """AI 시즌 리포트. 지표는 core.stats로 계산한 값만 넘기고, 모델은 해석만 한다."""
 import json
+import re
 
 import pandas as pd
 import streamlit as st
@@ -53,15 +54,30 @@ if not key:
 elif st.button("리포트 생성", type="primary", icon=":material/auto_awesome:"):
     from openai import OpenAI
 
+    # 모델은 secrets의 openai.model로 바꾼다 (분석 플랫폼의 OPENAI_MODEL과 같은 역할).
+    # 추론 모델(gpt-5 이상, o 시리즈)은 temperature를 거부할 수 있어 reasoning_effort만 보내고,
+    # gpt-4 계열로 되돌리면 예전처럼 temperature만 보낸다.
+    model = str(_secret("openai.model", "gpt-6.3-astra")).strip()
+    reasoning = bool(re.match(r"(gpt-[5-9]|o\d)", model.lower()))
+    options = {}
+    if reasoning:
+        effort = str(_secret("openai.reasoning_effort", "high")).strip().lower()
+        options["extra_body"] = {"reasoning_effort": effort if effort in ("low", "medium", "high", "xhigh") else "high"}
+    elif model.lower().startswith(("gpt-4", "gpt-3.5")):
+        options["temperature"] = 0.3
     with st.spinner("분석 중…"):
-        res = OpenAI(api_key=key).chat.completions.create(
-            model=_secret("openai.model", "gpt-4o"),
-            response_format={"type": "json_object"},
-            temperature=0.3,
-            messages=[{"role": "system", "content": SYSTEM},
-                      {"role": "user", "content": json.dumps(ctx, ensure_ascii=False)}],
-        )
-        st.session_state[f"report_{season}"] = json.loads(res.choices[0].message.content)
+        try:
+            res = OpenAI(api_key=key, max_retries=0, timeout=120).chat.completions.create(
+                model=model,
+                response_format={"type": "json_object"},
+                messages=[{"role": "developer" if reasoning else "system", "content": SYSTEM},
+                          {"role": "user", "content": json.dumps(ctx, ensure_ascii=False)}],
+                **options,
+            )
+            st.session_state[f"report_{season}"] = json.loads(res.choices[0].message.content or "")
+        except Exception as e:  # 모델 권한·한도·형식 오류. 저장된 리포트와 다른 화면에는 영향이 없다
+            st.error(f"리포트를 만들지 못했습니다 (모델 {model}): {type(e).__name__}. "
+                     "secrets의 openai.model·openai.api_key와 OpenAI 사용 한도를 확인하세요.", icon=":material/error:")
 
 report = st.session_state.get(f"report_{season}")
 if report:

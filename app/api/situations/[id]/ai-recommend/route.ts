@@ -1,8 +1,9 @@
 export const runtime = "nodejs";
+export const maxDuration = 60;
 
 import { createClient } from "@supabase/supabase-js";
-import OpenAI from "openai";
 import { NextRequest, NextResponse } from "next/server";
+import { aiErrorResponse, runChat } from "@/lib/aiModel";
 import { DECISION_LABEL, DECISION_TYPE_CHOICES } from "@/lib/decisionTypes";
 
 const supabase = createClient(
@@ -11,8 +12,6 @@ const supabase = createClient(
     process.env.SUPABASE_ANON_KEY ??
     process.env.SUPABASE_SERVICE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
 );
-
-const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY! });
 
 function baseLabel(s: number): string {
   if (s === 0) return "무주자";
@@ -110,22 +109,15 @@ export async function POST(
       "답변은 반드시 유효한 JSON 형식으로만 반환하세요.";
 
     // 4. AI 호출
-    const completion = await openai.chat.completions.create({
-      model: "gpt-4o-mini",
-      messages: [
-        { role: "system", content: systemPrompt },
-        { role: "user",   content: userPrompt   },
-      ],
-      temperature: 0.3,
-      response_format: { type: "json_object" },
-    });
-
-    const raw = completion.choices[0].message.content ?? "{}";
+    // 상황 해석·작전 추천은 해석 작업이라 OPENAI_MODEL + OPENAI_REASONING_EFFORT를 쓴다
+    const raw = await runChat("review", { system: systemPrompt, user: userPrompt, temperature: 0.3, json: true });
     const result = JSON.parse(raw);
 
     return NextResponse.json({ ...result, similar_count: similar.length });
 
   } catch (e: unknown) {
+    const ai = aiErrorResponse(e);
+    if (ai) return NextResponse.json(ai.body, { status: ai.status });
     return NextResponse.json(
       { error: e instanceof Error ? e.message : "AI 분석 오류" },
       { status: 500 }
