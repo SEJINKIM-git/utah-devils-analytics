@@ -5,6 +5,9 @@ import Link from "next/link";
 import { ChevronDown, X } from "lucide-react";
 import { useModal } from "@/app/components/command/useModal";
 import { getMetric, type MetricDef } from "@/lib/metrics";
+import { confidenceLabel, gradeRuleText } from "@/lib/signals/confidence";
+import type { MetricSignal } from "@/lib/signals/season";
+import { shrinkNote } from "@/lib/signals/shrinkage";
 import { getPlayerDisplayName } from "@/lib/playerDisplay";
 import type { Lang } from "@/lib/translations";
 
@@ -26,6 +29,8 @@ type Entry = {
 };
 
 type RankData = {
+  /** 표본 신뢰도와 팀 평균 쪽으로 보정한 값 (lib/signals) */
+  signal?: MetricSignal | null;
   entries: Entry[];
   team: { display: string };
   me: Entry | null;
@@ -253,6 +258,28 @@ export default function MetricSheet({
                   ? text.belowPa(rank.minPa, Number(me.totals?.pa ?? 0))
                   : text.belowIp(rank.minIp, (Math.round(Number(me.totals?.innings ?? 0) * 10) / 10).toString())}
               </p>
+            )}
+
+            {/* 표본: 이 값이 몇 타석(이닝)에서 나왔는지, 그리고 팀 평균 쪽으로 당겨 본 값 */}
+            {rank?.signal?.confidence && (
+              <section className="msheet-section" aria-labelledby="msheet-sample" data-testid="msheet-sample">
+                <h3 id="msheet-sample" className="msheet-section-title">{lang === "ko" ? "표본" : "Sample"}</h3>
+                <p className="msheet-formula" data-testid="msheet-sample-line">
+                  {lang === "ko"
+                    ? `이 값은 ${confidenceLabel(rank.signal.confidence, lang).replace(" · ", " 기준입니다 · ")}`
+                    : `Based on ${confidenceLabel(rank.signal.confidence, lang)}`}
+                </p>
+                <p className="msheet-note">{gradeRuleText(rank.signal.confidence.kind, lang)}</p>
+                {rank.signal.shrunk && (
+                  <p className="msheet-note" data-testid="msheet-shrunk">
+                    <strong className="num">
+                      {lang === "ko" ? "보정" : "Adjusted"} {rank.signal.shrunk.display}
+                    </strong>{" "}
+                    ({lang === "ko" ? "팀" : "team"} <span className="num">{rank.signal.shrunk.teamDisplay}</span>) ·{" "}
+                    {shrinkNote(rank.signal.shrunk.code, lang)}
+                  </p>
+                )}
+              </section>
             )}
 
             <section className="msheet-section" aria-labelledby="msheet-how">

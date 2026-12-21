@@ -1,0 +1,164 @@
+{
+ "_note": "시그널 계약: TS(lib/signals)와 Python(console/core/signals.py)이 같은 등급·보정값을 내는지 검사한다. 기대값은 분수 계산으로 따로 구했다. 임계값은 lib/signals/config.json 기본값 기준.",
+ "tolerance": 1e-09,
+ "confidence": [
+  {
+   "label": "타석 0 = 낮음",
+   "kind": "batting",
+   "sample": 0,
+   "grade": "low"
+  },
+  {
+   "label": "타석 9 = 낮음",
+   "kind": "batting",
+   "sample": 9,
+   "grade": "low"
+  },
+  {
+   "label": "타석 10 = 보통",
+   "kind": "batting",
+   "sample": 10,
+   "grade": "medium"
+  },
+  {
+   "label": "타석 29 = 보통",
+   "kind": "batting",
+   "sample": 29,
+   "grade": "medium"
+  },
+  {
+   "label": "타석 30 = 높음",
+   "kind": "batting",
+   "sample": 30,
+   "grade": "high"
+  },
+  {
+   "label": "아웃 14 (4.2이닝) = 낮음",
+   "kind": "pitching",
+   "sample": 14,
+   "grade": "low"
+  },
+  {
+   "label": "아웃 15 (5이닝) = 보통",
+   "kind": "pitching",
+   "sample": 15,
+   "grade": "medium"
+  },
+  {
+   "label": "아웃 44 (14.2이닝) = 보통",
+   "kind": "pitching",
+   "sample": 44,
+   "grade": "medium"
+  },
+  {
+   "label": "아웃 45 (15이닝) = 높음",
+   "kind": "pitching",
+   "sample": 45,
+   "grade": "high"
+  }
+ ],
+ "shrinkage": [
+  {
+   "label": "OBP 표본 0 → 팀 평균",
+   "code": "OBP",
+   "success": 0,
+   "sample": 0,
+   "team_success": 150,
+   "team_sample": 400,
+   "team_players": 12,
+   "value": 0.375
+  },
+  {
+   "label": "OBP 17타석 .471 → 팀 .375 쪽으로",
+   "code": "OBP",
+   "success": 8,
+   "sample": 17,
+   "team_success": 150,
+   "team_sample": 400,
+   "team_players": 12,
+   "value": 0.4189189189189189
+  },
+  {
+   "label": "OBP 팀 평균과 같으면 변화 없음",
+   "code": "OBP",
+   "success": 6,
+   "sample": 16,
+   "team_success": 150,
+   "team_sample": 400,
+   "team_players": 12,
+   "value": 0.375
+  },
+  {
+   "label": "OBP 표본이 매우 크면 원래 값에 수렴",
+   "code": "OBP",
+   "success": 4000,
+   "sample": 10000,
+   "team_success": 150,
+   "team_sample": 400,
+   "team_players": 12,
+   "value": 0.3999500998003992,
+   "raw": 0.4,
+   "within": 0.001
+  },
+  {
+   "label": "AVG 12타수 5안타",
+   "code": "AVG",
+   "success": 5,
+   "sample": 12,
+   "team_success": 100,
+   "team_sample": 350,
+   "team_players": 12,
+   "value": 0.33482142857142855
+  },
+  {
+   "label": "ERA 3이닝 2자책 (6.00) → 팀 2.00 쪽으로",
+   "code": "ERA",
+   "success": 2,
+   "sample": 9,
+   "team_success": 40,
+   "team_sample": 300,
+   "team_players": 5,
+   "value": 2.3076923076923075
+  },
+  {
+   "label": "ERA 표본 0 → 팀 ERA",
+   "code": "ERA",
+   "success": 0,
+   "sample": 0,
+   "team_success": 40,
+   "team_sample": 300,
+   "team_players": 5,
+   "value": 2.0
+  },
+  {
+   "label": "선수 3명 미만이면 보정하지 않는다",
+   "code": "OBP",
+   "success": 8,
+   "sample": 17,
+   "team_success": 20,
+   "team_sample": 50,
+   "team_players": 2,
+   "value": null
+  },
+  {
+   "label": "선수 3명이면 보정한다",
+   "code": "OBP",
+   "success": 8,
+   "sample": 17,
+   "team_success": 20,
+   "team_sample": 50,
+   "team_players": 3,
+   "value": 0.43243243243243246
+  },
+  {
+   "label": "팀 표본이 0이면 보정하지 않는다",
+   "code": "AVG",
+   "success": 0,
+   "sample": 0,
+   "team_success": 0,
+   "team_sample": 0,
+   "team_players": 5,
+   "value": null
+  }
+ ]
+}

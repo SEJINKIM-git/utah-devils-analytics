@@ -2138,3 +2138,18 @@ button.topbar-search {
   .upload-preview-table th,
   .upload-preview-table td { padding: 10px 4px; }
 }
+
+/* ── 표본 신뢰도 표시 (글자로 구분) ─────────────────────────────────────── */
+.metric-value-with-sample { display: inline-flex; flex-direction: column; align-items: inherit; gap: 2px; }
+.metric-sample {
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: 0;
+  color: var(--text-dim);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.metric-sample-low { font-weight: 800; color: var(--text); }
+.records-low-group td { padding: 14px 12px 8px; font-size: 12px; font-weight: 700; color: var(--text-dim); }
+.records-table th, .records-table td { white-space: nowrap; }
