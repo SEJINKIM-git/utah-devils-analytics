@@ -100,7 +100,13 @@ const roster_uploads = [
   },
 ];
 
-const TABLES = { players, games, batting_stats, pitching_stats, roster_uploads, console_audit_log };
+// 저장된 타순: 마지막 경기(204)만 있다. 나머지 경기는 기록지에 적힌 순서를 실제 타순으로 본다
+const lineups = [{
+  id: 1, name: "4/11 상대D", season: "2026", game_id: 204, created_at: "2026-04-10T09:00:00Z", updated_at: "2026-04-10T09:00:00Z",
+  batting_order: [8, 7, 6, 5, 4, 3, 2, 1].map((player_id) => ({ player_id, position: "DH" })),
+}];
+
+const TABLES = { players, games, batting_stats, pitching_stats, roster_uploads, console_audit_log, lineups };
 
 // ── PostgREST 흉내 ────────────────────────────────────────────────────────────
 const cast = (raw) => (raw === "null" ? null : raw === "true" ? true : raw === "false" ? false : /^-?\d+(\.\d+)?$/.test(raw) ? Number(raw) : raw);

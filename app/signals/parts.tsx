@@ -13,6 +13,7 @@ const TABS = [
   { href: "/signals", ko: "요약", en: "Summary" },
   { href: "/signals/trends", ko: "추세", en: "Trends" },
   { href: "/signals/alerts", ko: "경고", en: "Alerts" },
+  { href: "/signals/lineup-review", ko: "타순 복기", en: "Lineup review" },
 ] as const;
 
 const withQuery = (href: string, center: SignalCenter, asOfGiven: boolean) =>
