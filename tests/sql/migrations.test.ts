@@ -224,12 +224,6 @@ describe("002 판단 유형", () => {
     }
     expect(await count("select count(*) n from game_decisions")).toBe(2);
   });
-
-  it("코드의 판단 유형 목록이 DB enum과 정확히 같다", async () => {
-    const { DECISION_TYPES } = await import("@/lib/decisionTypes");
-    const enumValues = (await db.query<{ v: string }>("select unnest(enum_range(null::decision_type))::text v")).rows.map((r) => r.v);
-    expect(DECISION_TYPES.map((t) => t.value).sort()).toEqual([...enumValues].sort());
-  });
 });
 
 describe("003 RLS 강화", () => {
@@ -449,5 +443,37 @@ describe("006 콘솔 쓰기 함수 (변경 + 감사 로그가 한 트랜잭션)"
     ]) {
       await expect(asRole("anon", () => db.query(call)), call).rejects.toThrow(/permission denied/);
     }
+  });
+});
+
+describe("007 상황 테이블 정리", () => {
+  const exists = async (name: string) => (await db.query<{ r: string | null }>(`select to_regclass('public.${name}')::text r`)).rows[0].r !== null;
+  const kept = ["players", "games", "batting_stats", "pitching_stats", "lineups", "ai_reports", "console_audit_log", "roster_uploads"];
+
+  it("행이 남아 있으면 아무것도 지우지 않고 멈춘다", async () => {
+    expect(await count("select count(*) n from situations")).toBeGreaterThan(0);
+    await expect(db.exec(sql("sql/007_drop_situations.sql"))).rejects.toThrow(/행이 있습니다/);
+    await db.exec("rollback").catch(() => {});
+    for (const table of ["situations", "game_decisions"]) expect(await exists(table), table).toBe(true);
+  });
+
+  it("비어 있으면 상황 테이블·뷰·함수·enum만 지우고 나머지는 그대로다", async () => {
+    const before: Record<string, number> = {};
+    for (const table of kept) before[table] = await count(`select count(*) n from ${table}`);
+    await db.exec("delete from game_decisions; delete from situations;");
+    await db.exec(sql("sql/007_drop_situations.sql"));
+
+    for (const name of ["situations", "game_decisions", "situation_options", "v_situation_decisions", "v_decision_stats"]) {
+      expect(await exists(name), name).toBe(false);
+    }
+    expect(await count("select count(*) n from pg_proc where proname in ('console_log_situation', 'find_similar_cases', 'calculate_leverage')")).toBe(0);
+    expect(await count("select count(*) n from pg_type where typname in ('decision_type', 'decision_outcome', 'retrospective_eval', 'leverage_class', 'side_type')")).toBe(0);
+    for (const table of kept) expect(await count(`select count(*) n from ${table}`), table).toBe(before[table]);
+    // 남은 콘솔 함수는 그대로 동작한다
+    expect(await count("select count(*) n from pg_proc where proname in ('console_replace_season', 'console_replace_game', 'console_update_rows', 'console_save_ai_report')")).toBe(4);
+  });
+
+  it("두 번 실행해도 오류가 없다", async () => {
+    await db.exec(sql("sql/007_drop_situations.sql"));
   });
 });

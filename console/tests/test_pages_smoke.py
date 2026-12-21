@@ -3,7 +3,7 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 PAGES = ["views/dashboard.py", "views/records.py", "views/player.py", "views/compare.py",
-         "views/situations.py", "views/ai_report.py", "views/upload.py", "views/manage.py"]
+         "views/ai_report.py", "views/upload.py", "views/manage.py"]
 
 
 @pytest.mark.parametrize("page", PAGES)

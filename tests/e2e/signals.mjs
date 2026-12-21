@@ -255,10 +255,10 @@ for (const route of ["/situations", "/situations/hub", "/situations/offense", "/
   check("[이동] 브라우저에서 /situations/hub → /signals 화면", url.pathname === "/signals" && url.searchParams.get("season") === SEASON && (await page.getByTestId("signals-page").count()) === 1, page.url());
   await context.close();
 }
-// 상황 API는 그대로 동작한다 (지우지 않았다)
+// 상황 API는 지웠다 (화면 주소만 /signals 로 이동한다)
 {
   const res = await fetch(`${BASE}/api/situations?season=${SEASON}&limit=1`, { redirect: "manual" });
-  check("[이동] /api/situations 는 이동하지 않는다", res.status !== 308 && res.status !== 307, String(res.status));
+  check("[삭제] /api/situations 는 없다 (404)", res.status === 404, String(res.status));
 }
 
 // ── API: 읽기 전용, 근거 포함, 기준일 이후 경기 무시 ──
