@@ -140,7 +140,6 @@ def make_repo(*, with_005=True, with_006=True, players=PLAYERS):
         }
     if with_006:
         sb.functions["console_update_rows"] = lambda p: len(p["p_changes"])
-        sb.functions["console_log_situation"] = lambda p: {"situation_id": "s1", "decision_id": "d1", "li": 1.4, "lc": "high"}
         sb.functions["console_save_ai_report"] = lambda p: 5
     repo = SupabaseRepo.__new__(SupabaseRepo)
     repo.sb = sb

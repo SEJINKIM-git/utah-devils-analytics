@@ -129,17 +129,11 @@ def test_update_rows_nothing_allowed_is_noop():
     assert res.ok and res.counts == {"rows": 0} and repo.sb.calls == []
 
 
-def test_log_situation_and_ai_report_use_rpc():
+def test_ai_report_uses_rpc():
     repo = make_repo()
-    sit = {"game_id": 27, "season": "2026", "inning": 6, "inning_half": "top", "base_state": 1, "out_count": 0,
-           "score_us": 3, "score_them": 3, "batter_id": 1, "pitcher_id": None, "context_note": None}
-    dec = {"decision_type": "bunt", "decision_summary": "번트", "rationale": None, "retrospective_eval": "pending"}
-    res = repo.log_situation(sit, dec, "ops")
-    assert res.ok and "LI 1.4" in res.message
-    res2 = repo.save_ai_report({"report_type": "team", "season": "2026", "summary": "x"}, "ops")
-    assert res2.ok
-    assert [c[0] for c in repo.sb.calls] == ["console_log_situation", "console_save_ai_report"]
-    assert repo.sb.calls[0][1] == {"p_situation": sit, "p_decision": dec, "p_actor": "ops"}
+    res = repo.save_ai_report({"report_type": "team", "season": "2026", "summary": "x"}, "ops")
+    assert res.ok
+    assert [c[0] for c in repo.sb.calls] == ["console_save_ai_report"]
 
 
 def test_without_006_returns_guidance():

@@ -446,8 +446,8 @@ async function clearSeasonSnapshot(seasons: string[], options: { includeGameRows
   // 경기별 행(game_id 있음)은 파일이 경기별 기록을 직접 담고 있을 때만 지운다.
   // (이전: 항상 전부 삭제 → 합산만 있는 파일을 올리면 경기 기록지로 넣은 경기별 기록과
   //  파일에 없는 선수의 기록까지 사라졌다)
-  // games는 지우지 않는다: situations/game_decisions가 games에 ON DELETE CASCADE로 묶여 있어
-  // 경기를 지우면 상황 기록·판단 로그가 함께 사라진다. 경기 행은 이후 업로드에서 그대로 재사용된다.
+  // games는 지우지 않는다: 일정·결과와 저장된 타순(lineups)이 경기 행에 묶여 있다.
+  // 경기 행은 이후 업로드에서 그대로 재사용된다.
   for (const table of ["batting_stats", "pitching_stats"] as const) {
     await deleteStatRows(table, { seasons, seasonSummaryOnly: !options.includeGameRows });
   }

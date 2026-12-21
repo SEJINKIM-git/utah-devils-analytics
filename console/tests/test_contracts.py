@@ -30,14 +30,6 @@ def test_whip_definition_matches_platform():
     assert ("hbp" in body.lower()) == WHIP_INCLUDES_HBP
 
 
-def test_decision_types_match_platform():
-    ts = (LIB / "decisionTypes.ts").read_text(encoding="utf-8")
-    platform = re.findall(r'\{\s*value:\s*"([a-z_]+)"', ts)
-    src = (Path(__file__).resolve().parents[1] / "views" / "situations.py").read_text(encoding="utf-8")
-    console = ast.literal_eval(re.search(r"^DECISION = (\{.*?\})$", src, re.S | re.M).group(1))
-    assert sorted(console) == sorted(platform)
-
-
 # ── 숫자 계약: tests/fixtures/contracts/stat-cases.json (플랫폼 tests/unit/contracts.test.ts와 같은 기대값) ──
 CASES_PATH = REPO / "tests" / "fixtures" / "contracts" / "stat-cases.json"
 CASES = json.loads(CASES_PATH.read_text(encoding="utf-8")) if CASES_PATH.exists() else {}
