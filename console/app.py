@@ -15,7 +15,6 @@ pages = {
         st.Page("views/records.py", title="기록", icon=":material/table_chart:"),
         st.Page("views/player.py", title="선수 상세", icon=":material/person:"),
         st.Page("views/compare.py", title="선수 비교", icon=":material/compare_arrows:"),
-        st.Page("views/situations.py", title="상황 센터", icon=":material/psychology:"),
         st.Page("views/ai_report.py", title="AI 리포트", icon=":material/auto_awesome:"),
     ],
     "데이터 관리": [

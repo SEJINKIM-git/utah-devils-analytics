@@ -6,7 +6,8 @@ import CrumbLeaf from "@/app/components/CrumbLeaf";
 import FavoriteButton from "@/app/components/player/FavoriteButton";
 import PlayerCards from "@/app/components/player/PlayerCards";
 import Link from "next/link";
-import { metricShortName } from "@/lib/metrics";
+import { EMPTY_BATTING, EMPTY_PITCHING, metricShortName } from "@/lib/metrics";
+import { confidenceFor } from "@/lib/signals/confidence";
 import { getPlayerDisplayName } from "@/lib/playerDisplay";
 import { createClient } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
@@ -346,6 +347,10 @@ export default async function PlayerDetail({
   const showTermPit = termRows.some((row) => row.pit);
 
   // 큰 숫자 3개: 타자는 타율·출루율·OPS, 투수는 ERA·WHIP·이닝 (값은 위에서 계산한 그대로)
+  // 표본 신뢰도: 비율 지표 아래에 "17타석 · 표본 보통"처럼 글자로 붙인다 (값은 바꾸지 않는다)
+  const heroTotals = bat
+    ? { ...EMPTY_BATTING, pa: Number(bat.pa) || 0 }
+    : pitch && pitch.ip > 0 ? { ...EMPTY_PITCHING, innings: pitch.ip } : null;
   const metricCards = bat ? [
     { value: avg, color: "var(--green)", code: "AVG" },
     { value: obp, color: "var(--blue)", code: "OBP" },
@@ -417,7 +422,7 @@ export default async function PlayerDetail({
                     <span className={metricShortName(code, lang) !== code ? "player-hero-number-code" : undefined}>{code}</span>
                   </div>
                   <div className="num player-hero-number-value" style={{ color }}>
-                    <MetricValue code={code} value={value} target={{ player: player.id }} season={currentSeason} />
+                    <MetricValue code={code} value={value} target={{ player: player.id }} season={currentSeason} confidence={confidenceFor(code, heroTotals)} />
                   </div>
                   <div className="player-hero-number-bar" style={{ background: color }} />
                 </div>

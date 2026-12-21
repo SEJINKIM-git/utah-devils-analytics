@@ -38,6 +38,7 @@ jobs:
           # 러너에 설치돼 있는 Chrome을 쓴다 (Playwright 내장 브라우저는 이 러너 OS를 지원하지 않는다)
           BASE_URL=http://localhost:3100 PW_CHANNEL=chrome node tests/e2e/ui-flows.mjs
           BASE_URL=http://localhost:3100 PW_CHANNEL=chrome node tests/e2e/upload-preview.mjs
+          BASE_URL=http://localhost:3100 PW_CHANNEL=chrome node tests/e2e/signals.mjs
 
   console:
     name: 운영 콘솔 (Streamlit)

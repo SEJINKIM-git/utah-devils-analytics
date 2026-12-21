@@ -21,7 +21,7 @@ export type ReasoningEffort = (typeof REASONING_EFFORTS)[number];
 
 /**
  * 호출 목적.
- * - player: 선수별 분석 / review: 경기 리뷰·상황 추천 → OPENAI_MODEL + OPENAI_REASONING_EFFORT
+ * - player: 선수별 분석 / review: 경기 리뷰 → OPENAI_MODEL + OPENAI_REASONING_EFFORT
  * - team:   팀·시즌 분석 → OPENAI_MODEL + OPENAI_TEAM_REASONING_EFFORT
  * - light:  메모 추출·번역 같은 단순 작업 → OPENAI_LIGHT_MODEL
  */

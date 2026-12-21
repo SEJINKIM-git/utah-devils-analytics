@@ -29,7 +29,6 @@ RPC_MIGRATION = {
     "console_replace_season": "sql/001_audit_log_and_report_season.sql",
     "console_replace_game": "sql/005_game_sheet_v3.sql",
     "console_update_rows": "sql/006_console_writes.sql",
-    "console_log_situation": "sql/006_console_writes.sql",
     "console_save_ai_report": "sql/006_console_writes.sql",
 }
 
@@ -58,7 +57,6 @@ class BaseRepo:
     def batting_raw(self) -> pd.DataFrame: ...
     def pitching_raw(self) -> pd.DataFrame: ...
     def games(self) -> pd.DataFrame: ...
-    def situations(self, season: str | None = None) -> pd.DataFrame: return pd.DataFrame()
     def ai_reports(self) -> pd.DataFrame: return pd.DataFrame()
     def audit_log(self, limit=200) -> pd.DataFrame: return pd.DataFrame()
 
@@ -74,9 +72,6 @@ class BaseRepo:
         return pd.DataFrame(columns=["player_id", "참조 테이블", "참조 열", "참조 수"])
 
     def update_rows(self, table, changes: list[dict], actor) -> WriteResult:
-        return WriteResult(False, "읽기 전용 데모 모드입니다.")
-
-    def log_situation(self, situation: dict, decision: dict | None, actor) -> WriteResult:
         return WriteResult(False, "읽기 전용 데모 모드입니다.")
 
     def save_ai_report(self, report: dict, actor) -> WriteResult:
@@ -165,9 +160,6 @@ class SupabaseRepo(BaseRepo):
 
     def games(self):
         return self._all("games")
-
-    def situations(self, season=None):
-        return self._all("v_situation_decisions", **({"season": season} if season else {}))
 
     def ai_reports(self):
         return self._all("ai_reports")
@@ -280,7 +272,7 @@ class SupabaseRepo(BaseRepo):
     # 시즌 교체 업로드 ───────────────────────────────────────────────────────
     def replace_season(self, season, batting, pitching, actor, source):
         """기존 업로드와 같은 의미(해당 시즌 요약 행 교체) + 멱등성 + 감사 로그.
-        경기별 행(game_id 있음)과 games·situations는 건드리지 않는다. 같은 파일을 두 번 올려도 결과가 같다."""
+        경기별 행(game_id 있음)과 games는 건드리지 않는다. 같은 파일을 두 번 올려도 결과가 같다."""
         if not self.audit_ready():
             return WriteResult(False, f"감사 로그 테이블({AUDIT_TABLE})이 없습니다. 저장소의 {RPC_MIGRATION['console_replace_season']}을 먼저 적용하세요.")
         cache = self._identity_cache()
@@ -323,14 +315,6 @@ class SupabaseRepo(BaseRepo):
         except ConsoleWriteError as e:
             return WriteResult(False, str(e))
         return WriteResult(True, f"{n}행 저장", {"rows": int(n or 0)})
-
-    # 상황 기록 ──────────────────────────────────────────────────────────────
-    def log_situation(self, situation, decision, actor):
-        try:
-            res = self._rpc("console_log_situation", {"p_situation": situation, "p_decision": decision, "p_actor": actor})
-        except ConsoleWriteError as e:
-            return WriteResult(False, str(e))
-        return WriteResult(True, f"상황 기록 완료 (LI {res.get('li')}, {res.get('lc')})", res)
 
     # 경기 기록지 v3.0 ─────────────────────────────────────────────────────
     def replace_game(self, sheet, actor):

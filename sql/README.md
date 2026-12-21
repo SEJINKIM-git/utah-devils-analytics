@@ -11,6 +11,7 @@ Supabase SQL Editor에서 번호 순서대로 실행합니다. 이 폴더의 파
 | `004_data_cleanup_REVIEW.sql` | 기존 잘못된 데이터 정리 (미리보기 → 확인 → 수정) | 003 이후, 미리보기 검토 후 |
 | `005_game_sheet_v3.sql` | 경기 기록지 v3.0: 희생플라이·희생번트·포수방해·투구수 칸, 경기 단위 원자적 교체 함수 | 001 이후, 배포 전후 아무 때나 (추가만 함). 적용 전에는 분석 플랫폼 업로드가 새 칸 없이 저장되고 콘솔은 저장 대신 안내를 보여 줌 |
 | `006_console_writes.sql` | 콘솔의 나머지 쓰기(셀 수정 `console_update_rows`, 상황 기록 `console_log_situation`, AI 리포트 `console_save_ai_report`)를 DB 함수로 — 변경과 감사 로그가 한 트랜잭션 | 001·005 이후 (추가만 함). 적용 전에는 콘솔의 해당 저장 버튼이 안내 문구를 보여 줌 |
+| `007_drop_situations.sql` | 상황 센터 테이블 정리: `situations`·`game_decisions`·`situation_options`, 뷰 2개, 함수 3개(`console_log_situation`, `find_similar_cases`, `calculate_leverage`), enum 5개 삭제. 행이 남아 있으면 멈춘다 | **되돌릴 수 없음.** 상황 코드를 지운 버전이 플랫폼·콘솔 양쪽에 배포된 뒤, 미리보기로 0행을 확인하고 실행 |
 
 권장 순서: 001 → 002 → 005 → 006 → (배포 후) 003 → (프리뷰 확인 후) 004
 
@@ -30,4 +31,4 @@ Supabase SQL Editor에서 번호 순서대로 실행합니다. 이 폴더의 파
 (행에 `player_id` 대신 `number`·`name`·`is_pitcher`를 주면 함수가 만든다) 기록 저장이 실패해도 선수 레코드만 남는 일이 없습니다.
 모든 `console_*` 함수는 `security definer`이고 anon·authenticated에는 실행 권한이 없습니다 (service_role 키로만 호출).
 
-`tests/sql/`의 테스트가 001~006을 운영 스키마 복제본(PGlite)에 적용해 검증합니다: `npm run test:sql`
+`tests/sql/`의 테스트가 001~007을 운영 스키마 복제본(PGlite)에 적용해 검증합니다: `npm run test:sql`

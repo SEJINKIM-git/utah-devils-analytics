@@ -59,20 +59,39 @@ for (const player of players) {
 const PITCH = [
   [2, "2025", null, 28.1, { er: 14, ha: 30, bb: 12, so: 25, w: 3, l: 2, runs_allowed: 17 }],
   [6, "2025", null, 19.2, { er: 13, ha: 24, bb: 11, so: 14, w: 1, l: 3, sv: 1, runs_allowed: 16 }],
-  [2, "2026", 201, 4, { er: 2, ha: 4, bb: 1, so: 5, w: 1, runs_allowed: 3 }],
-  [6, "2026", 201, 1, { er: 0, ha: 1, bb: 0, so: 1, sv: 1 }],
-  [2, "2026", 202, 3.1, { er: 3, ha: 5, bb: 2, so: 3, l: 1, runs_allowed: 4 }],
-  [6, "2026", 202, 1.2, { er: 1, ha: 2, bb: 1, so: 2, runs_allowed: 1 }],
-  [6, "2026", 203, 5, { er: 1, ha: 3, bb: 1, so: 6, w: 1, runs_allowed: 2 }],
-  [2, "2026", 204, 4.2, { er: 3, ha: 6, bb: 2, so: 4, runs_allowed: 5 }],
+  // 2026: 투구 수(pitches)가 있는 경기별 행. 마지막 경기(204)의 2번 투수는 투구 수 95개·볼넷+사구 5개 → 시그널 경고 대상
+  [2, "2026", 201, 4, { er: 2, ha: 4, bb: 1, so: 5, w: 1, runs_allowed: 3, pitches: 62 }],
+  [6, "2026", 201, 1, { er: 0, ha: 1, bb: 0, so: 1, sv: 1, pitches: 14 }],
+  [2, "2026", 202, 3.1, { er: 3, ha: 5, bb: 2, so: 3, l: 1, runs_allowed: 4, pitches: 58 }],
+  [6, "2026", 202, 1.2, { er: 1, ha: 2, bb: 1, so: 2, runs_allowed: 1, pitches: 27 }],
+  [6, "2026", 203, 5, { er: 1, ha: 3, bb: 1, so: 6, w: 1, runs_allowed: 2, pitches: 71 }],
+  [2, "2026", 204, 4.2, { er: 3, ha: 6, bb: 4, hbp: 1, so: 4, runs_allowed: 5, pitches: 95 }],
   [1, "2026", 204, 0.1, { er: 0, ha: 0, bb: 0, so: 1 }],
 ];
 for (const [player_id, season, game_id, ip, v] of PITCH) {
   pitching_stats.push({
     id: rowId++, player_id, season, game_id, ip,
-    w: 0, l: 0, sv: 0, hld: 0, ha: 0, runs_allowed: 0, er: 0, bb: 0, hbp: 0, so: 0, hr_allowed: 0, ...v,
+    w: 0, l: 0, sv: 0, hld: 0, ha: 0, runs_allowed: 0, er: 0, bb: 0, hbp: 0, so: 0, hr_allowed: 0, pitches: null, ...v,
   });
 }
+
+// 경기 점수(score_us): 타자 득점 합과 같게 적는다. 202 경기만 일부러 1점 다르게 → "타자 득점 합 ≠ 경기 점수" 경고 대상
+for (const game of games) {
+  const runs = batting_stats.filter((row) => row.game_id === game.id).reduce((sum, row) => sum + row.runs, 0);
+  game.score_us = game.id === 202 ? runs + 1 : runs;
+  game.score_them = game.opp_score;
+}
+
+// 감사 기록 (콘솔 형식). 시그널 센터는 로그인한 운영진에게 최근 5건만 보여 준다
+const console_audit_log = Array.from({ length: 7 }, (_, index) => ({
+  id: index + 1,
+  created_at: `2026-04-${String(5 + index).padStart(2, "0")}T02:00:00Z`,
+  actor: index % 2 ? "console" : "e2e@test",
+  action: index % 3 === 0 ? "replace_game" : "replace_season",
+  table_name: index % 2 ? "pitching_stats" : "batting_stats",
+  before: null, after: null,
+  note: `2026 ← 가상 기록지 ${index + 1}.xlsx (웹 업로드)`,
+}));
 
 const roster_uploads = [
   {
@@ -81,7 +100,13 @@ const roster_uploads = [
   },
 ];
 
-const TABLES = { players, games, batting_stats, pitching_stats, roster_uploads };
+// 저장된 타순: 마지막 경기(204)만 있다. 나머지 경기는 기록지에 적힌 순서를 실제 타순으로 본다
+const lineups = [{
+  id: 1, name: "4/11 상대D", season: "2026", game_id: 204, created_at: "2026-04-10T09:00:00Z", updated_at: "2026-04-10T09:00:00Z",
+  batting_order: [8, 7, 6, 5, 4, 3, 2, 1].map((player_id) => ({ player_id, position: "DH" })),
+}];
+
+const TABLES = { players, games, batting_stats, pitching_stats, roster_uploads, console_audit_log, lineups };
 
 // ── PostgREST 흉내 ────────────────────────────────────────────────────────────
 const cast = (raw) => (raw === "null" ? null : raw === "true" ? true : raw === "false" ? false : /^-?\d+(\.\d+)?$/.test(raw) ? Number(raw) : raw);

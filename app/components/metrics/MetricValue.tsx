@@ -2,6 +2,7 @@
 
 import { useCommand } from "@/app/components/command/CommandProvider";
 import { getMetric } from "@/lib/metrics";
+import { type Confidence, confidenceLabel } from "@/lib/signals/confidence";
 
 type Target = { player: number } | { team: true };
 
@@ -20,6 +21,7 @@ export default function MetricValue({
   season,
   children,
   className,
+  confidence,
 }: {
   code: string;
   /** 화면에 보이는 값. 시트에도 그대로 나온다 */
@@ -29,6 +31,8 @@ export default function MetricValue({
   /** 값 대신 보여 줄 내용 (표 머리글의 지표 이름 등) */
   children?: React.ReactNode;
   className?: string;
+  /** 표본 신뢰도. 주면 값 아래에 "17타석 · 표본 보통"처럼 글자로 붙는다 (색으로 구분하지 않는다) */
+  confidence?: Confidence | null;
 }) {
   const { lang, openMetric } = useCommand();
   const metric = getMetric(code);
@@ -41,7 +45,7 @@ export default function MetricValue({
       ? lang === "ko" ? `${name} 설명 보기` : `About ${name}`
       : lang === "ko" ? `${name} ${value}, 설명 보기` : `${name} ${value}, show details`;
 
-  return (
+  const button = (
     <button
       type="button"
       className={className ? `metric-value ${className}` : "metric-value"}
@@ -60,5 +64,14 @@ export default function MetricValue({
     >
       {shown}
     </button>
+  );
+  if (!confidence) return button;
+  return (
+    <span className="metric-value-with-sample">
+      {button}
+      <span className={`metric-sample metric-sample-${confidence.grade}`} data-testid="metric-sample">
+        {confidenceLabel(confidence, lang)}
+      </span>
+    </span>
   );
 }

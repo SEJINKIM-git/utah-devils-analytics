@@ -132,7 +132,6 @@ plus a redeploy, with no code change (`lib/aiModel.ts`).
 | Team / season analysis | `/api/analyze-team` | `gpt-6.3-astra` | `high` |
 | Game review (interpretation) | `/api/game-review` | `gpt-6.3-astra` | `medium` |
 | Game review (translating a finished review) | `/api/game-review` | `gpt-4o-mini` | — (`temperature 0.2`) |
-| Situation action cards | `/api/situations/[id]/ai-recommend` | `gpt-6.3-astra` | `medium` |
 | Game-note extraction to JSON | `/api/parse-game-notes` | `gpt-4o-mini` | — (`temperature 0.1`) |
 
 | Variable | Default | Used for |
@@ -188,7 +187,6 @@ npm run dev
 
 ## Roadmap
 
-- [ ] Situation-centric game logging (inning / base state / leverage)
 - [ ] AI Action Cards for in-game decision support
 - [ ] Similar Cases retrieval engine
 - [ ] Post-Game Decision Review (structured judgment retrospective)

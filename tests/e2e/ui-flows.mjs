@@ -143,7 +143,7 @@ for (const width of [390, 1280]) {
       check(`[${tag}] 팔레트 닫힘`, (await page.locator(".cmdk").count()) === 0);
       check(`[${tag}] 시트 제목 ${metricName}`, ((await page.locator("#msheet-title").textContent()) || "").trim() === metricName);
       check(`[${tag}] 시트에 코드 OBP`, ((await page.locator(".msheet-code").textContent()) || "").trim() === "OBP");
-      check(`[${tag}] 계산법 표시`, ((await page.locator(".msheet-formula").textContent()) || "").includes("÷"));
+      check(`[${tag}] 계산법 표시`, ((await page.locator(".msheet-formula:not(.msheet-sample-line)").textContent()) || "").includes("÷"));
       await page.locator('[data-testid="msheet-team-value"]').filter({ hasText: /\d|---/ }).waitFor({ timeout: 10_000 }).catch(() => {});
       const teamValue = ((await page.locator('[data-testid="msheet-team-value"]').textContent()) || "").trim();
       check(`[${tag}] 팀 값 표시`, /^(\d?\.\d{3}|---)$/.test(teamValue), teamValue);
@@ -194,12 +194,33 @@ for (const width of [390, 1280]) {
         check(`[${tag}] 숫자를 눌러 연 시트의 값 = 화면 값`, shown === cellText, `${shown} vs ${cellText}`);
         await page.locator('[data-testid="msheet-rank"]').filter({ hasText: /\d|—|-/ }).waitFor({ timeout: 10_000 }).catch(() => {});
         await page.waitForTimeout(350);
+        // 표본: "이 값은 N타석 기준입니다 · 표본 …" 과 팀 평균 쪽으로 보정한 값
+        const sampleLine = ((await page.locator('[data-testid="msheet-sample-line"]').textContent().catch(() => "")) || "").trim();
+        check(`[${tag}] 시트에 표본 설명`, lang === "ko" ? /이 값은 \d+타석 기준입니다 · 표본 (적음|보통|충분)/.test(sampleLine) : /Based on \d+ PA · (small|fair|solid) sample/.test(sampleLine), sampleLine);
+        const shrunk = ((await page.locator('[data-testid="msheet-shrunk"]').textContent().catch(() => "")) || "").trim();
+        check(`[${tag}] 시트에 보정값 (원래 값 옆에 따로)`, (lang === "ko" ? /^보정 \d\.\d{3}/ : /^Adjusted \d\.\d{3}/).test(shrunk), shrunk.slice(0, 60));
+        check(`[${tag}] 시트의 원래 값은 그대로`, ((await page.locator('[data-testid="msheet-player-value"]').textContent()) || "").trim() === cellText);
         await shot(page, `metric-sheet-player-${tag}`);
         await page.keyboard.press("Escape");
         await sheet.waitFor({ state: "detached" });
         check(`[${tag}] 닫으면 눌렀던 숫자로 포커스 복귀`, await cell.evaluate((el) => document.activeElement === el));
       } else {
         console.log(`  (기록이 없어 숫자 누르기 확인을 건너뜀: ${tag})`);
+      }
+
+      // ── 순위표: 순위 번호, 표본 적은 선수는 번호 없이 아래에 ──
+      {
+        const rows = await page.locator("section").first().locator("tbody tr").evaluateAll((trs) =>
+          trs.map((tr) => ({ group: tr.classList.contains("records-low-group"), rank: tr.getAttribute("data-rank"), sample: tr.querySelector(".metric-sample")?.textContent || "" }))
+        );
+        const divider = rows.findIndex((row) => row.group);
+        const ranked = rows.filter((row, index) => !row.group && (divider === -1 || index < divider));
+        const low = divider === -1 ? [] : rows.slice(divider + 1);
+        const lowWord = lang === "ko" ? "표본 적음" : "small sample";
+        check(`[${tag}] 순위표: 순위 있는 줄은 1부터 번호가 붙는다`, ranked.length > 0 && ranked[0].rank === "1" && ranked.every((row) => row.rank && !row.sample.includes(lowWord)), JSON.stringify(ranked.slice(0, 3)));
+        check(`[${tag}] 순위표: 표본 적은 선수는 번호 없이 아래 묶음`, low.length > 0 && low.every((row) => row.rank === "" && row.sample.includes(lowWord)), JSON.stringify(low.slice(0, 3)));
+        check(`[${tag}] 순위표: 표본을 글자로 적는다`, rows.filter((row) => !row.group).every((row) => (lang === "ko" ? /\d+타석 · 표본/ : /\d+ PA · /).test(row.sample)));
+        await shot(page, `records-${tag}`);
       }
 
       // ── 표 머리글 ──
@@ -216,6 +237,8 @@ for (const width of [390, 1280]) {
         await page.waitForURL((url) => !url.search.includes("metric="), { timeout: 5_000 }).catch(() => {});
         check(`[${tag}] 닫으면 주소에서 metric이 빠지고 season은 남는다`, !page.url().includes("metric=") && page.url().includes(`season=${SEASON}`), page.url());
       }
+      const heroSample = ((await page.locator(".player-hero-number .metric-sample").first().textContent().catch(() => "")) || "").trim();
+      check(`[${tag}] 선수 페이지 큰 숫자 아래 표본 표시`, (lang === "ko" ? /^\d+(타석|(\.\d)?이닝) · 표본/ : /^\d+(\.\d)? (PA|IP) · /).test(heroSample), heroSample);
       await shot(page, `player-${tag}`);
 
       // ── 메뉴 재편 ──
@@ -310,7 +333,7 @@ for (const width of [390, 1280]) {
 {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const page = await context.newPage();
-  for (const route of ["/", "/records", "/lineup", "/compare", "/team-analysis", "/situations/hub", "/situations/offense", "/situations/defense", "/situations/game-notes", "/situations/post-game", "/schedule", "/calendar", "/game-review", `/players/${PLAYER_ID}`]) {
+  for (const route of ["/", "/records", "/lineup", "/compare", "/team-analysis", "/signals", "/signals/trends", "/signals/alerts", "/signals/lineup-review", "/schedule", "/calendar", "/game-review", `/players/${PLAYER_ID}`]) {
     const response = await page.goto(`${BASE}${route}?season=${SEASON}`, { waitUntil: "domcontentloaded" });
     const url = new URL(page.url());
     check(`[기존 주소] ${route}`, response?.status() === 200 && url.pathname === route && url.searchParams.get("season") === SEASON, `${response?.status()} ${page.url()}`);

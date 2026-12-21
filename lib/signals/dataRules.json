@@ -1,0 +1,11 @@
+{
+  "_note": "데이터 이상 규칙의 목록과 문구. 분석 플랫폼(lib/signals/alerts.ts)과 콘솔(console/core/aggregate.py data_health)이 이 파일을 함께 읽는다. shared: true 인 규칙은 양쪽이 같은 판정을 내야 하고 tests/fixtures/contracts/signal-cases.json 으로 검사한다.",
+  "rules": [
+    { "id": "ip-notation", "severity": "check", "shared": true, "area": "pitching_stats", "ko": "이닝 표기 오류(소수점 아래 3 이상)", "en": "Innings written wrong (digit after the point is 3 or more)" },
+    { "id": "ab-over-pa", "severity": "check", "shared": false, "area": "batting_stats", "ko": "타수가 타석보다 많음", "en": "More at-bats than plate appearances" },
+    { "id": "hits-over-ab", "severity": "check", "shared": false, "area": "batting_stats", "ko": "안타가 타수보다 많음", "en": "More hits than at-bats" },
+    { "id": "runs-mismatch", "severity": "check", "shared": false, "area": "games", "ko": "타자 득점 합이 경기 점수와 다름", "en": "Batters' runs do not add up to the game score" },
+    { "id": "duplicate-player", "severity": "info", "shared": true, "area": "players", "ko": "(배번, 이름)이 같은 중복 선수 레코드", "en": "Duplicate player records with the same number and name" },
+    { "id": "unreviewed-game", "severity": "info", "shared": false, "area": "games", "ko": "검수가 끝나지 않은 경기", "en": "Game sheet not fully reviewed" }
+  ]
+}

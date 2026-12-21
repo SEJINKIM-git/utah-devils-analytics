@@ -20,7 +20,7 @@ pytest                 # 화면·파서·계산 테스트
 운영 DB 연결
 1. `.streamlit/secrets.toml.example`을 `secrets.toml`로 복사해 키를 채웁니다 (커밋 금지, .gitignore 처리됨).
 2. 저장소 루트의 `sql/001` → `002` → `005` → `006`을 순서대로 적용합니다 (`sql/README.md`).
-   - 001이 없으면 모든 저장 버튼이 막히고, 005가 없으면 경기 기록지 저장만, 006이 없으면 셀 수정·상황 기록·AI 리포트 저장만 안내 문구로 바뀝니다. 미리보기·조회는 항상 됩니다.
+   - 001이 없으면 모든 저장 버튼이 막히고, 005가 없으면 경기 기록지 저장만, 006이 없으면 셀 수정·AI 리포트 저장만 안내 문구로 바뀝니다. 미리보기·조회는 항상 됩니다.
 3. 로그인은 분석 플랫폼·홈페이지와 같은 운영진 계정입니다 (Supabase Auth + `admin_members` 승인).
 
 ## 화면
@@ -31,7 +31,6 @@ pytest                 # 화면·파서·계산 테스트
 | | 기록 | 타자·투수 시즌/통산 기록, 검색, CSV |
 | | 선수 상세 | 시즌별 추이, 통산 |
 | | 선수 비교 | 2~4명 백분위 레이더 |
-| | 상황 센터 | 판단 기록 분석, 새 상황 기록 (LI는 DB `calculate_leverage` 함수 사용) |
 | | AI 리포트 | 콘솔이 계산한 수치만 모델에 전달, 시즌별 저장 (플랫폼 대시보드와 같은 형식) |
 | 데이터 관리 | 기록지 업로드 | **경기 기록지 v3.0**: 경기 정보·검수 확인 → 기존 경기와 비교 → 경기 단위 원자적 교체 (sql/005)<br>**시즌 누적 기록지**: 파싱 → 검증 → DB 비교(신규/변경/삭제/이름 다름) → 시즌 교체 |
 | | 데이터 수정·점검 | 셀 단위 수정(바뀐 셀만, 사유 필수), 구조 점검, 변경 이력 |
@@ -79,7 +78,7 @@ tests/fixtures/         실제 기록지를 넣는 곳 — 공개 저장소라 .
 ### 다음 기록지 템플릿 개정 권고
 
 타자 기록·투수 기록 시트에서 `이름` 바로 앞에 선택 열 `배번`을 둔다. 값은 정수 배번만 입력하며, 기존 v3.0 템플릿처럼 열이 없어도 업로드는 계속 가능하다.
-- 저장은 모두 DB 함수(`console_replace_season`, `console_replace_game`, `console_update_rows`, `console_log_situation`, `console_save_ai_report`) 하나로 처리되어 중간 실패 시 전체가 되돌아가고 `console_audit_log`에 전/후 값이 남는다.
+- 저장은 모두 DB 함수(`console_replace_season`, `console_replace_game`, `console_update_rows`, `console_save_ai_report`) 하나로 처리되어 중간 실패 시 전체가 되돌아가고 `console_audit_log`에 전/후 값이 남는다.
 
 ## 배포 (Streamlit Community Cloud 기준)
 
